@@ -1,0 +1,83 @@
+============================================================
+ 三人环传 · 轮抽小牌盒 —— 可执行断言
+ engine v1.0.0 · node v22.23.4
+ 参考输入: data/reference-input.json
+ 预期值:   data/reference-expected.json (tests/compute-expected.cjs 另算)
+============================================================
+  1  PASS  参考输入包含剧本 canonical
+  2  PASS  参考输入包含剧本 withdrawBeforeOpen
+  3  PASS  参考输入包含剧本 withdrawAfterView
+  4  PASS  参考输入包含剧本 practiceThree
+  5  PASS  参考输入包含剧本 concurrentLastTwo
+  6  PASS  [canonical] 每手剩余牌数台账逐行等于另算预期（12 行）
+        └ seq1 select 盒余 11；seq2 pass 盒余 11；seq3 withdraw 盒余 12；seq4 select 盒余 11；seq5 pass 盒余 11；seq6 openPack 盒余 11；seq7 select 盒余 10；seq8 pass 盒余 10；seq9 openPack 盒余 10；seq10 select 盒余 9；seq11 pass 盒余 9；seq12 openPack 盒余 9
+  7  PASS  [canonical] 终点牌张身份全桌守恒（12 张无重复/缺失）
+        └ {"private":{"S1":1,"S2":1,"S3":1},"box":9,"pending":0,"public":0}
+  8  PASS  [canonical] 每个动作后分区守恒
+  9  PASS  [canonical] 动作 seq3 withdraw 结果符合参考预期
+        └ 实际 ok=true code=undefined；预期 {"ok":true}
+ 10  PASS  [canonical] 终点计数符合预期
+        └ 实际 box=9 private={"S1":1,"S2":1,"S3":1}
+ 11  PASS  [withdrawBeforeOpen] 每手剩余牌数台账逐行等于另算预期（5 行）
+        └ seq1 select 盒余 11；seq2 pass 盒余 11；seq3 withdraw 盒余 12；seq4 select 盒余 11；seq5 pass 盒余 11
+ 12  PASS  [withdrawBeforeOpen] 终点牌张身份全桌守恒（12 张无重复/缺失）
+        └ {"private":{"S1":1,"S2":0,"S3":0},"box":11,"pending":0,"public":0}
+ 13  PASS  [withdrawBeforeOpen] 每个动作后分区守恒
+ 14  PASS  [withdrawBeforeOpen] 动作 seq3 withdraw 结果符合参考预期
+        └ 实际 ok=true code=undefined；预期 {"ok":true}
+ 15  PASS  [withdrawBeforeOpen] 终点计数符合预期
+        └ 实际 box=11 private={"S1":1,"S2":0,"S3":0}
+ 16  PASS  [practiceThree] 每手剩余牌数台账逐行等于另算预期（26 行）
+        └ seq1 select 盒余 8；seq2 pass 盒余 8；seq3 openPack 盒余 8；seq4 select 盒余 7；seq5 pass 盒余 7；seq6 openPack 盒余 7；seq7 select 盒余 6；seq8 pass 盒余 6；seq9 openPack 盒余 6；seq10 select 盒余 5；seq11 pass 盒余 5；seq12 openPack 盒余 5；seq13 select 盒余 4；seq14 pass 盒余 4；seq15 openPack 盒余 4；seq16 select 盒余 3；seq17 pass 盒余 3；seq18 openPack 盒余 3；seq19 select 盒余 2；seq20 pass 盒余 2；seq21 openPack 盒余 2；seq22 select 盒余 1；seq23 pass 盒余 1；seq24 openPack 盒余 1；seq25 select 盒余 0；seq26 pass 盒余 0
+ 17  PASS  [practiceThree] 终点牌张身份全桌守恒（9 张无重复/缺失）
+        └ {"private":{"S1":3,"S2":3,"S3":3},"box":0,"pending":0,"public":0}
+ 18  PASS  [practiceThree] 每个动作后分区守恒
+ 19  PASS  [practiceThree] 终点计数符合预期
+        └ 实际 box=0 private={"S1":3,"S2":3,"S3":3}
+ 20  PASS  [withdrawAfterView] 查看私牌后的撤牌被拒绝且台账符合预期
+        └ 拒绝码=WITHDRAW_CONTENT_VIEWED
+ 21  PASS  [withdrawAfterView] 拒绝后状态不变（盒 11、S1 私牌 1、密封在 S2）
+ 22  PASS  [withdrawAfterView/lock] 分支台账符合预期（4 行）
+ 23  PASS  [withdrawAfterView/lock] 分支终点身份守恒
+        └ {"private":{"S1":1,"S2":1,"S3":0},"box":10,"pending":0,"public":0}
+ 24  PASS  [withdrawAfterView/lock] 分支终点计数符合预期
+        └ box=10 private={"S1":1,"S2":1,"S3":0}
+ 25  PASS  [withdrawAfterView/lock] 第 1 手处于 locked 状态且 K05 仍在 S1 私牌
+ 26  PASS  [withdrawAfterView/redeal] 分支台账符合预期（2 行）
+ 27  PASS  [withdrawAfterView/redeal] 分支终点身份守恒
+        └ {"private":{"S1":1,"S2":0,"S3":0},"box":11,"pending":0,"public":0}
+ 28  PASS  [withdrawAfterView/redeal] 分支终点计数符合预期
+        └ box=11 private={"S1":1,"S2":0,"S3":0}
+ 29  PASS  [withdrawAfterView/redeal] 重新发包仅重排 11 张余牌、身份集合不变、轮次 +1
+        └ 新次序=K03,K12,K02,K09,K06,K11,K10,K01,K04,K08,K07
+ 30  PASS  [practiceThree] 追踪牌 T09 在第 3 手后（seq 8）回到原玩家 S1
+        └ firstReturn={"seq":8,"afterHand":3,"holder":"S1"}
+ 31  PASS  [practiceThree] 每人恰好三张（S1/S2/S3 = 3/3/3）且盒空
+        └ {"S1":["T01","T04","T07"],"S2":["T02","T05","T08"],"S3":["T03","T06","T09"]}
+ 32  PASS  [practiceThree] 九张牌身份全桌守恒
+ 33  PASS  [concurrent] 协议 locked-handoff 交错比对符合另算预期 {"schedules":2,"badSchedules":0,"doubleTakeSchedules":0,"winners":{"S2":1,"S3":1,"none":0}}
+        └ 实际={"schedules":2,"badSchedules":0,"doubleTakeSchedules":0,"winners":{"S2":1,"S3":1}}
+ 34  PASS  [concurrent] 协议 revocable-safe 交错比对符合另算预期 {"schedules":6,"badSchedules":0,"doubleTakeSchedules":0,"winners":{"S2":3,"S3":3,"none":0}}
+        └ 实际={"schedules":6,"badSchedules":0,"doubleTakeSchedules":0,"winners":{"S2":3,"S3":3}}
+ 35  PASS  [concurrent] 协议 revocable-naive 交错比对符合另算预期 {"schedules":6,"badSchedules":6,"doubleTakeSchedules":6,"winners":{"S2":3,"S3":3,"none":0}}
+        └ 实际={"schedules":6,"badSchedules":6,"doubleTakeSchedules":6,"winners":{"S3":3,"S2":3}}
+ 36  PASS  [concurrent] 协议 revoke 交错比对符合另算预期 {"schedules":6,"badSchedules":0,"doubleTakeSchedules":0}
+        └ 实际={"schedules":6,"badSchedules":0,"doubleTakeSchedules":0}
+ 37  PASS  [concurrent] 锁定交接：所有交错均无同牌双取
+ 38  PASS  [concurrent] 安全可撤销预约：所有交错均无同牌双取
+ 39  PASS  [concurrent] 朴素可撤销预约：复现同一张 B02 被 S2/S3 先后取走的竞争
+        └ 示例交错 claims=[{"card":"B02","by":"S2"},{"card":"B02","by":"S3"}]
+ 40  PASS  [canonical] 信息审计：每次选取都有当前打开牌堆中的可见牌作为依据
+ 41  PASS  [canonical] 视图隔离：S1 观察 S2 处密封盒只见数量（11）不见牌面
+ 42  PASS  [canonical] 视图隔离：S2 开包前也只能看到密封牌背（count=11, cards=null）
+ 43  PASS  [practiceThree] 信息审计：每次选取都有当前打开牌堆中的可见牌作为依据
+ 44  PASS  [withdrawBeforeOpen] 信息审计：每次选取都有当前打开牌堆中的可见牌作为依据
+------------------------------------------------------------
+EXTRA PASS  assets/reference-data.js 内嵌参考输入 == data/reference-input.json
+EXTRA PASS  assets/reference-expected-data.js 内嵌预期 == data/reference-expected.json
+EXTRA PASS  data/round-order.example.json 为本轮次序存档且守恒
+------------------------------------------------------------
+SMOKE PASS  引擎最小选牌→传递→守恒冒烟
+============================================================
+ 结果：48 通过 / 0 失败（verifyAll 44 通过 / 0 失败）
+============================================================

@@ -1,0 +1,18 @@
+{
+  "name": "draft-ring-box",
+  "version": "1.0.0",
+  "private": true,
+  "description": "三人环传轮抽组牌 · 小牌盒图形应用（含参考输入、独立预期值、可执行断言）",
+  "scripts": {
+    "expected": "node tests/compute-expected.cjs",
+    "build": "node tests/build.cjs",
+    "test": "node tests/assertions.cjs",
+    "refresh": "node tests/compute-expected.cjs > tests/expected-computation.txt 2>&1 && node tests/assertions.cjs > tests/actual-output.txt 2>&1 && node tests/build.cjs",
+    "check": "node --check assets/engine.js && node --check assets/app.js && node --check assets/reference-data.js && node --check assets/reference-expected-data.js && node --check assets/actual-output-data.js && node --check serve.js && node --check tests/compute-expected.cjs && node --check tests/assertions.cjs && node --check tests/build.cjs && node --check tests/browser-smoke.cjs",
+    "smoke": "node tests/browser-smoke.cjs",
+    "start": "node serve.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

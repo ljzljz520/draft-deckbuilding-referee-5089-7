@@ -1,0 +1,97 @@
+已写出 data/reference-expected.json
+
+== canonical · 每手剩余牌数预期（独立计算）==
+手序  步序  席位   选取牌   传递后盒余  余牌所属玩家   公开时点
+#1    2   S1   K03     11       S2        该手已撤回，不产生公开 [已撤回]
+#2    5   S1   K07     11       S2        第 6 步 S2 开包
+#3    8   S2   K02     10       S3        第 9 步 S3 开包
+#4   11   S3   K09      9       S1        第 12 步 S1 开包
+终点：盒内 9；私牌 S1=1 S2=1 S3=1
+
+== withdrawBeforeOpen · 每手剩余牌数预期（独立计算）==
+手序  步序  席位   选取牌   传递后盒余  余牌所属玩家   公开时点
+#1    2   S1   K03     11       S2        该手已撤回，不产生公开 [已撤回]
+#2    5   S1   K07     11       S2        剧本结束时仍密封，尚未公开
+终点：盒内 11；私牌 S1=1 S2=0 S3=0
+
+== practiceThree · 每手剩余牌数预期（独立计算）==
+手序  步序  席位   选取牌   传递后盒余  余牌所属玩家   公开时点
+#1    2   S1   T01      8       S2        第 3 步 S2 开包
+#2    5   S2   T02      7       S3        第 6 步 S3 开包
+#3    8   S3   T03      6       S1        第 9 步 S1 开包
+#4   11   S1   T04      5       S2        第 12 步 S2 开包
+#5   14   S2   T05      4       S3        第 15 步 S3 开包
+#6   17   S3   T06      3       S1        第 18 步 S1 开包
+#7   20   S1   T07      2       S2        第 21 步 S2 开包
+#8   23   S2   T08      1       S3        第 24 步 S3 开包
+#9   26   S3   T09      0       S1        剧本结束时仍密封，尚未公开
+终点：盒内 0；私牌 S1=3 S2=3 S3=3
+
+== withdrawAfterView 基线 ==
+seq1 select       S1 box 12→11 holder S1→S1 ok=true
+seq2 pass         S1 box 11→11 holder S1→S2 ok=true
+seq3 viewPrivate  S1 box 11→11 holder S2→S2 ok=true
+seq4 withdraw     S1 box 11→11 holder S2→S2 ok=false code=WITHDRAW_CONTENT_VIEWED
+-- 分支 lock --
+seq5 lockHand     null box 11→11 holder S2→S2 ok=true
+seq6 openPack     S2 box 11→11 holder S2→S2 ok=true
+seq7 select       S2 box 11→10 holder S2→S2 ok=true
+seq8 pass         S2 box 10→10 holder S2→S3 ok=true
+终点：{"S1":1,"S2":1,"S3":0} box=10 round=1
+-- 分支 redeal --
+seq5 lockHand     null box 11→11 holder S2→S2 ok=true
+seq6 redeal       null box 11→11 holder S2→S2 ok=true
+终点：{"S1":1,"S2":0,"S3":0} box=11 round=2
+
+== 追踪 T09 ==
+首次回到原玩家 S1： {"seq":8,"afterHand":3,"holder":"S1"}
+轨迹（关键边界）：
+  seq1 select     zone=box holder=S1 private=-
+  seq2 pass       zone=box holder=S2 private=-
+  seq5 pass       zone=box holder=S3 private=-
+  seq8 pass       zone=box holder=S1 private=-  ★回到原玩家
+  seq11 pass       zone=box holder=S2 private=-
+  seq14 pass       zone=box holder=S3 private=-
+  seq17 pass       zone=box holder=S1 private=-  ★回到原玩家
+  seq20 pass       zone=box holder=S2 private=-
+  seq23 pass       zone=box holder=S3 private=-
+  seq26 pass       zone=private holder=- private=S3
+
+== 并发协议交错预期 ==
+{
+  "locked-handoff": {
+    "schedules": 2,
+    "badSchedules": 0,
+    "doubleTakeSchedules": 0,
+    "winners": {
+      "S2": 1,
+      "S3": 1,
+      "none": 0
+    }
+  },
+  "revocable-safe": {
+    "schedules": 6,
+    "badSchedules": 0,
+    "doubleTakeSchedules": 0,
+    "winners": {
+      "S2": 3,
+      "S3": 3,
+      "none": 0
+    }
+  },
+  "revocable-naive": {
+    "schedules": 6,
+    "badSchedules": 6,
+    "doubleTakeSchedules": 6,
+    "winners": {
+      "S2": 3,
+      "S3": 3,
+      "none": 0
+    }
+  },
+  "revoke": {
+    "schedules": 6,
+    "badSchedules": 0,
+    "doubleTakeSchedules": 0
+  }
+}

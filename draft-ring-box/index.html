@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>三人环传 · 轮抽小牌盒</title>
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">盒</div>
+      <div class="brand-text">
+        <h1>三人环传 · 轮抽小牌盒</h1>
+        <p class="subtitle">传牌方向 <strong>S1 → S2 → S3 → S1</strong> ｜ 先选取一张，再传递余牌 ｜ 牌张身份全桌守恒可核对</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <div class="view-switch" role="group" aria-label="席位观察视图">
+        <span class="vs-label">席位视图</span>
+        <button type="button" class="vs-btn active" data-view="REFEREE">裁判·全桌</button>
+        <button type="button" class="vs-btn" data-view="S1">席1</button>
+        <button type="button" class="vs-btn" data-view="S2">席2</button>
+        <button type="button" class="vs-btn" data-view="S3">席3</button>
+      </div>
+      <button type="button" id="btn-load-input" class="btn">载入参考输入</button>
+      <input type="file" id="file-input" accept=".json,application/json" hidden>
+      <button type="button" id="btn-export-order" class="btn">存下本轮次序</button>
+      <button type="button" id="btn-clear-save" class="btn btn-ghost">清除本地存档</button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button type="button" class="tab active" data-tab="table" role="tab">① 环传牌桌</button>
+    <button type="button" class="tab" data-tab="withdraw" role="tab">② 撤牌对照</button>
+    <button type="button" class="tab" data-tab="concurrent" role="tab">③ 并发换选实验</button>
+    <button type="button" class="tab" data-tab="practice" role="tab">④ 三人练习局</button>
+    <button type="button" class="tab" data-tab="ledger" role="tab">⑤ 台账与断言</button>
+  </nav>
+
+  <div id="save-banner" class="save-banner hidden"></div>
+
+  <main>
+    <section id="tab-table" class="tab-panel active" role="tabpanel"></section>
+    <section id="tab-withdraw" class="tab-panel" role="tabpanel" hidden></section>
+    <section id="tab-concurrent" class="tab-panel" role="tabpanel" hidden></section>
+    <section id="tab-practice" class="tab-panel" role="tabpanel" hidden></section>
+    <section id="tab-ledger" class="tab-panel" role="tabpanel" hidden></section>
+  </main>
+
+  <footer class="footer">
+    <span>纯静态应用 · 双击 index.html 即可在虚拟桌面打开，或运行 <code>node serve.js</code> 后访问 <code>http://localhost:8080</code></span>
+    <span>可执行断言：<code>node tests/assertions.cjs</code>（存档输出见 <code>tests/actual-output.txt</code>，48 项全过）</span>
+  </footer>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="assets/engine.js"></script>
+<script src="assets/reference-data.js"></script>
+<script src="assets/reference-expected-data.js"></script>
+<script src="assets/actual-output-data.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

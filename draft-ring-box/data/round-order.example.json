@@ -1,0 +1,274 @@
+{
+  "artifact": "draft-ring-box/round-order",
+  "savedBy": "tests/build.cjs",
+  "scenarioId": "canonical",
+  "title": "主参考局：12 张牌环传，含一次合法撤牌后换牌",
+  "direction": "S1→S2→S3→S1",
+  "seats": [
+    {
+      "id": "S1",
+      "name": "席1",
+      "title": "东座 · 林"
+    },
+    {
+      "id": "S2",
+      "name": "席2",
+      "title": "南座 · 陈"
+    },
+    {
+      "id": "S3",
+      "name": "席3",
+      "title": "西座 · 周"
+    }
+  ],
+  "cardOrderInBoxAtStart": [
+    "K01",
+    "K02",
+    "K03",
+    "K04",
+    "K05",
+    "K06",
+    "K07",
+    "K08",
+    "K09",
+    "K10",
+    "K11",
+    "K12"
+  ],
+  "boxOrderAtEnd": [
+    "K01",
+    "K03",
+    "K04",
+    "K05",
+    "K06",
+    "K08",
+    "K10",
+    "K11",
+    "K12"
+  ],
+  "holderAtEnd": "S1",
+  "boxStatusAtEnd": "open",
+  "privateLists": {
+    "S1": [
+      "K07"
+    ],
+    "S2": [
+      "K02"
+    ],
+    "S3": [
+      "K09"
+    ]
+  },
+  "handRecords": [
+    {
+      "no": 1,
+      "seat": "S1",
+      "cardId": "K03",
+      "sentTo": "S2",
+      "status": "withdrawn",
+      "withdrawn": true,
+      "locked": false,
+      "openedByNext": false,
+      "privateSeen": false
+    },
+    {
+      "no": 2,
+      "seat": "S1",
+      "cardId": "K07",
+      "sentTo": "S2",
+      "status": "committed",
+      "withdrawn": false,
+      "locked": false,
+      "openedByNext": true,
+      "privateSeen": false
+    },
+    {
+      "no": 3,
+      "seat": "S2",
+      "cardId": "K02",
+      "sentTo": "S3",
+      "status": "committed",
+      "withdrawn": false,
+      "locked": false,
+      "openedByNext": true,
+      "privateSeen": false
+    },
+    {
+      "no": 4,
+      "seat": "S3",
+      "cardId": "K09",
+      "sentTo": "S1",
+      "status": "committed",
+      "withdrawn": false,
+      "locked": false,
+      "openedByNext": true,
+      "privateSeen": false
+    }
+  ],
+  "ledger": [
+    {
+      "seq": 1,
+      "op": "select",
+      "seat": "S1",
+      "handNo": null,
+      "cardId": "K03",
+      "boxAfter": 11,
+      "holderAfter": "S1",
+      "ok": true,
+      "code": null
+    },
+    {
+      "seq": 2,
+      "op": "pass",
+      "seat": "S1",
+      "handNo": 1,
+      "cardId": "K03",
+      "boxAfter": 11,
+      "holderAfter": "S2",
+      "ok": true,
+      "code": null
+    },
+    {
+      "seq": 3,
+      "op": "withdraw",
+      "seat": "S1",
+      "handNo": 1,
+      "cardId": "K03",
+      "boxAfter": 12,
+      "holderAfter": "S1",
+      "ok": true,
+      "code": null
+    },
+    {
+      "seq": 4,
+      "op": "select",
+      "seat": "S1",
+      "handNo": null,
+      "cardId": "K07",
+      "boxAfter": 11,
+      "holderAfter": "S1",
+      "ok": true,
+      "code": null
+    },
+    {
+      "seq": 5,
+      "op": "pass",
+      "seat": "S1",
+      "handNo": 2,
+      "cardId": "K07",
+      "boxAfter": 11,
+      "holderAfter": "S2",
+      "ok": true,
+      "code": null
+    },
+    {
+      "seq": 6,
+      "op": "openPack",
+      "seat": "S2",
+      "handNo": null,
+      "cardId": null,
+      "boxAfter": 11,
+      "holderAfter": "S2",
+      "ok": true,
+      "code": null
+    },
+    {
+      "seq": 7,
+      "op": "select",
+      "seat": "S2",
+      "handNo": null,
+      "cardId": "K02",
+      "boxAfter": 10,
+      "holderAfter": "S2",
+      "ok": true,
+      "code": null
+    },
+    {
+      "seq": 8,
+      "op": "pass",
+      "seat": "S2",
+      "handNo": 3,
+      "cardId": "K02",
+      "boxAfter": 10,
+      "holderAfter": "S3",
+      "ok": true,
+      "code": null
+    },
+    {
+      "seq": 9,
+      "op": "openPack",
+      "seat": "S3",
+      "handNo": null,
+      "cardId": null,
+      "boxAfter": 10,
+      "holderAfter": "S3",
+      "ok": true,
+      "code": null
+    },
+    {
+      "seq": 10,
+      "op": "select",
+      "seat": "S3",
+      "handNo": null,
+      "cardId": "K09",
+      "boxAfter": 9,
+      "holderAfter": "S3",
+      "ok": true,
+      "code": null
+    },
+    {
+      "seq": 11,
+      "op": "pass",
+      "seat": "S3",
+      "handNo": 4,
+      "cardId": "K09",
+      "boxAfter": 9,
+      "holderAfter": "S1",
+      "ok": true,
+      "code": null
+    },
+    {
+      "seq": 12,
+      "op": "openPack",
+      "seat": "S1",
+      "handNo": null,
+      "cardId": null,
+      "boxAfter": 9,
+      "holderAfter": "S1",
+      "ok": true,
+      "code": null
+    }
+  ],
+  "conservation": {
+    "ok": true,
+    "total": 12,
+    "located": 12,
+    "duplicates": [],
+    "missing": [],
+    "extra": [],
+    "locations": {
+      "K07": "private:S1",
+      "K02": "private:S2",
+      "K09": "private:S3",
+      "K01": "box:S1:open",
+      "K03": "box:S1:open",
+      "K04": "box:S1:open",
+      "K05": "box:S1:open",
+      "K06": "box:S1:open",
+      "K08": "box:S1:open",
+      "K10": "box:S1:open",
+      "K11": "box:S1:open",
+      "K12": "box:S1:open"
+    },
+    "counts": {
+      "private": {
+        "S1": 1,
+        "S2": 1,
+        "S3": 1
+      },
+      "box": 9,
+      "pending": 0,
+      "public": 0
+    }
+  }
+}

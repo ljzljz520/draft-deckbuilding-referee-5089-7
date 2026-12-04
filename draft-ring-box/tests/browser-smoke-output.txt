@@ -1,0 +1,44 @@
+  BROWSER PASS  页面加载且牌桌渲染
+  BROWSER PASS  全局 DraftBox 引擎已挂载
+  BROWSER PASS  内嵌参考输入已挂载
+  BROWSER PASS  内嵌实际输出已挂载
+  BROWSER PASS  点选 K03 后传递按钮可用（先选取）
+  BROWSER PASS  传递后最新台账行盒余=11（输入后果可见）
+  BROWSER PASS  S1 面板私牌计数=1（选取已入账）
+  BROWSER PASS  S2 视图密封盒只见数量 11 — count=11
+  BROWSER PASS  S2 视图看不到盒面身份牌 — cardButtons=0
+  BROWSER PASS  刷新后出现本地本轮次序存档横幅
+  BROWSER PASS  「继续该轮」恢复存档：2 条台账且盒余 11
+  BROWSER PASS  场景A 开包前撤牌成功且说明盲复原 — 撤牌成功 —— 下家开包之前，信息未公开第 1 手 K03 按原索引插回盒中（盒内恢复 12 张），S1 私牌清零，牌盒回到 S1 打开。此即「未公开信息时可撤
+  BROWSER PASS  场景A 撤牌后可换选 K07 并传递
+  BROWSER PASS  场景B 查看私牌后撤牌被拒（相同按钮不同结果） — 撤牌被拒绝 —— WITHDRAW_CONTENT_VIEWED内容已经过查看（本席已查看私牌（所选牌身份已被知晓）），不能复原为盲选；请锁住该手或按桌规重新发包（状态未做任何改动）。同一个撤牌按钮，
+  BROWSER PASS  场景B 分支①锁手并继续环传
+  BROWSER PASS  三张协议卡渲染（锁定/安全预约/朴素） —  锁定后交接（生产采用） 安全 表锁把「校验归属 + 认领 + 交接」合成原子操作；后到请求直接收到 CARD_TAKE |  可撤销预约（带原子冲突校验） 安全 预约可撤销，但预约/确认都在登记表上原子校验；冲突即拒绝，不会双取。 交错次序总数 |  可撤销预约（朴素竞争 · 反面演示） 出现双取 两席都基于冻结快照各自检查、无原子冲突检查；交错竞争下同牌可被两人先后
+  BROWSER PASS  锁定后交接实时演练守恒证书
+  BROWSER PASS  朴素预约复现 B02 同牌双取事故 — ✗ 复现竞争事故：同一张 B02 被前后两人都取走
+          认领记录：S2→B02；S3→B02。朴素可撤销预约缺少原子冲突校验，
+          冻结快照上的「看起来空闲」在并发提交时失效。生产环传采用「锁定后交接」，由单
+  BROWSER PASS  交错矩阵行齐全（2+6+6+6=20） — rows=20
+  BROWSER PASS  T09 第3手后 seq=8 回到 S1 的标准答案渲染 — 
+          追踪 T09（原玩家 S1）
+          它随余牌沿 S1→S2→S3→S1 环传，在第 3 手传递后（动作 seq 8）回到原玩家 S1；
+               最终在第 9 手被 S3 选入私牌。独
+  BROWSER PASS  练习局每手剩余牌数表共 9 行且含所属玩家/公开时点 — rows=9
+  BROWSER PASS  T09 轨迹 26 个动作节点 — nodes=26
+  BROWSER PASS  练习页切换追踪牌 T01 后横幅与轨迹更新
+  BROWSER PASS  练习页切换 S2 视图后仍正常渲染（信息脱敏）
+  BROWSER PASS  浏览器内 verifyAll 44 项全过、无 FAIL — failItems=0
+  BROWSER PASS  实际输出存档面板含 48 通过
+  BROWSER PASS  台账页 W2 基线与锁手/重发双分支表渲染
+  BROWSER PASS  台账页练习局全量 26 行台账
+  BROWSER PASS  台账页并发协议汇总表渲染
+  BROWSER PASS  台账页撤牌A 5 行台账与预期匹配列
+  BROWSER PASS  载入参考输入文件成功提示 — 已载入参考输入：三人环传的小牌盒 · 参考输入（与内置一致）
+  BROWSER PASS  「存下本轮次序」触发 JSON 下载 — round-order-canonical-1796374171103.json
+  BROWSER PASS  浏览器无未捕获 pageerror
+  BROWSER PASS  浏览器控制台无错误
+
+============================================================
+ 浏览器冒烟：34 通过 / 0 失败（URL: file:///workspace/draft-ring-box/index.html）
+ 截图目录：/workspace/draft-ring-box/tests/screenshots（前缀 file）
+============================================================
