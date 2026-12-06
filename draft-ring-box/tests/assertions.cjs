@@ -58,6 +58,15 @@ const parityChecks = [
     JSON.stringify(loadEmbedded('assets/reference-data.js', 'DRAFT_REFERENCE_INPUT')) === JSON.stringify(input)],
   ['assets/reference-expected-data.js 内嵌预期 == data/reference-expected.json',
     JSON.stringify(loadEmbedded('assets/reference-expected-data.js', 'DRAFT_REFERENCE_EXPECTED')) === JSON.stringify(expected)],
+  ['assets/ring-results-data.js 内嵌环传验收结果 == tests/ring-extras-results.json 且 15 项全过',
+    (() => {
+      const ringPath = path.join(ROOT, 'assets', 'ring-results-data.js');
+      if (!fs.existsSync(ringPath)) return false;
+      const embRing = loadEmbedded('assets/ring-results-data.js', 'DRAFT_RING_RESULTS');
+      const diskRing = readJson('tests/ring-extras-results.json');
+      return JSON.stringify(embRing) === JSON.stringify(diskRing) &&
+        embRing.summary && embRing.summary.ok === true && embRing.summary.total === 15;
+    })()],
   ['data/round-order.example.json 为本轮次序存档且守恒',
     (() => {
       const ro = readJson('data/round-order.example.json');

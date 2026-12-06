@@ -1,6 +1,6 @@
 ============================================================
  三人环传 · 轮抽小牌盒 —— 可执行断言
- engine v1.0.0 · node v22.23.4
+ engine v1.1.0 · node v22.23.4
  参考输入: data/reference-input.json
  预期值:   data/reference-expected.json (tests/compute-expected.cjs 另算)
 ============================================================
@@ -72,12 +72,33 @@
  42  PASS  [canonical] 视图隔离：S2 开包前也只能看到密封牌背（count=11, cards=null）
  43  PASS  [practiceThree] 信息审计：每次选取都有当前打开牌堆中的可见牌作为依据
  44  PASS  [withdrawBeforeOpen] 信息审计：每次选取都有当前打开牌堆中的可见牌作为依据
+ 45  PASS  [ring-extras] 跳席重算矩阵 12 格与独立计算逐格一致（2 环序×3 席×2 跳席）
+        └ 原方向 D0 S1 skip0→S2；原方向 D0 S1 skip1→S3；原方向 D0 S2 skip0→S3；原方向 D0 S2 skip1→S1；原方向 D0 S3 skip0→S1；原方向 D0 S3 skip1→S2；换向 D1 S1 skip0→S3；换向 D1 S1 skip1→S2；换向 D1 S2 skip0→S1；换向 D1 S2 skip1→S3；换向 D1 S3 skip0→S2；换向 D1 S3 skip1→S1
+ 46  PASS  [ringReverse] 环传新能力重放与独立预期逐行/逐手/终点一致（28 行台账、9 手）
+        └ 盒余 8,7,6,5,4,3,2,1,0；终点 {"S1":["R01","R03","R05","R08"],"S2":["R02","R07"],"S3":["R06","R09"]} 公共 ["R04"]
+ 47  PASS  [ringReverse] 每动作守恒 + 行动权追溯全部成立
+        └ conservation=true rights=true
+ 48  PASS  [ringReverseHold] 环传新能力重放与独立预期逐行/逐手/终点一致（28 行台账、9 手）
+        └ 盒余 8,7,6,5,4,3,2,1,0；终点 {"S1":["R01","R07"],"S2":["R02","R06","R09"],"S3":["R03","R05","R08"]} 公共 ["R04"]
+ 49  PASS  [ringReverseHold] 每动作守恒 + 行动权追溯全部成立
+        └ conservation=true rights=true
+ 50  PASS  [ring-extras-ab] 关闭新能力的旧环序 26 行动作与独立预期一致（9 手盒余 8..0、3/3/3、公共 0）
+        └ {"S1":["R01","R04","R07"],"S2":["R02","R05","R08"],"S3":["R03","R06","R09"]}
+ 51  PASS  [ring-extras-ab] 三个关闸探针与独立推导一致：新动作均 RING_EXTRAS_DISABLED 且状态不变
+        └ [{"op":"reverseDirection","ok":false,"code":"RING_EXTRAS_DISABLED","stateUnchanged":true},{"op":"discardPass","ok":false,"code":"RING_EXTRAS_DISABLED","stateUnchanged":true},{"op":"pass","ok":false,"code":"RING_EXTRAS_DISABLED","stateUnchanged":true}]
+ 52  PASS  [order-swap] 换向↔选牌先后（暂存边界）：引擎成对重放与独立预期一致且终点/盒余/权追溯闭合
+        └ A={"S1":["R01"],"S2":[],"S3":["R02"]} B={"S1":["R01"],"S2":[],"S3":["R02"]} box=7
+ 53  PASS  [order-swap] 换向↔传递先后（密封在途边界）：引擎成对重放与独立预期一致且终点/盒余/权追溯闭合
+        └ A={"S1":["R01"],"S2":[],"S3":["R02"]} B={"S1":["R01"],"S2":[],"S3":["R02"]} box=7
+ 54  PASS  [ring-extras-report] RingLab.buildReport 15 项验收全部 ok（换向两策略/A-B/顺序交换/最后两席守恒）
+        └ skip-ring-recompute, skip-matrix-complete, policy-immediate-reroutes, policy-deferred-keeps-leg, policy-both-conserved, policy-per-hand-counts, provenance-after-reversal, ab-gates-when-off, ab-off-legacy-counts, ab-on-new-counts, ab-difference-attributable, order-swap:换向↔选牌先后（暂存边界）, order-swap:换向↔传递先后（密封在途边界）, last-two-conservation-recorded, all-ring-runs-conservation
 ------------------------------------------------------------
 EXTRA PASS  assets/reference-data.js 内嵌参考输入 == data/reference-input.json
 EXTRA PASS  assets/reference-expected-data.js 内嵌预期 == data/reference-expected.json
+EXTRA PASS  assets/ring-results-data.js 内嵌环传验收结果 == tests/ring-extras-results.json 且 15 项全过
 EXTRA PASS  data/round-order.example.json 为本轮次序存档且守恒
 ------------------------------------------------------------
 SMOKE PASS  引擎最小选牌→传递→守恒冒烟
 ============================================================
- 结果：48 通过 / 0 失败（verifyAll 44 通过 / 0 失败）
+ 结果：59 通过 / 0 失败（verifyAll 54 通过 / 0 失败）
 ============================================================

@@ -311,6 +311,291 @@ function computeLab(cl) {
   return lab;
 }
 
+/* ---------------- 环向换向 / 弃传 / 跳席：独立计数推导 ---------------- */
+/* 刻意与 assets/engine.js 分开书写：这里只用数组下标算术重算环序，            */
+/* 不调用 ringStep/recipientFor/RingLab，作为引擎的第二实现对账。            */
+
+const RING_D0 = ['S1', 'S2', 'S3'];
+const RING_CODE_DISABLED = 'RING_EXTRAS_DISABLED';
+
+function ringStepIndep(order, seat, steps) {
+  const ord = order && order.length ? order : RING_D0;
+  const i = ord.indexOf(seat);
+  if (i < 0) return null;
+  const n = ord.length;
+  const s = ((Number(steps) || 0) % n + n) % n;
+  return ord[(i + s) % n];
+}
+function recipientIndep(order, seat, skip) {
+  return ringStepIndep(order, seat, 1 + (Number(skip) || 0));
+}
+function reverseRingIndep(order) {
+  const ord = (order && order.length ? order : RING_D0).slice();
+  return [ord[0]].concat(ord.slice(1).reverse());
+}
+
+function ringSkipMatrixExpected() {
+  const rows = [];
+  [['原方向 D0', RING_D0], ['换向 D1', reverseRingIndep(RING_D0)]].forEach(([ring, order]) => {
+    SEATS.forEach((seat) => {
+      [0, 1].forEach((skip) => {
+        rows.push({
+          ring, order: order.slice(), seat, skip,
+          steps: 1 + skip, recipient: recipientIndep(order, seat, skip),
+          skipped: skip === 1 ? ringStepIndep(order, seat, 1) : null
+        });
+      });
+    });
+  });
+  return rows;
+}
+
+function newRingState(sc, opts) {
+  opts = opts || {};
+  return {
+    ringExtras: opts.ringExtras !== false && sc.ringExtras !== false,
+    reverseMode: opts.reverseMode || sc.reverseMode || 'immediate',
+    direction: (opts.direction || sc.direction || input.direction || RING_D0).slice(),
+    stagedRing: null,
+    box: (sc.initialBox || []).slice(),
+    holder: sc.holder || input.holder || 'S1',
+    status: 'open',
+    round: 1,
+    fromSeat: null,
+    priv: { S1: [], S2: [], S3: [] },
+    pub: [],
+    pending: null,
+    records: [],
+    ringLog: [],
+    routeLog: [],
+    rounds: [],
+    seq: 0,
+    rows: []
+  };
+}
+
+/** 单个环传动作的独立推导，返回与引擎台账同字段集的一行。 */
+function applyRing(s, act) {
+  s.seq += 1;
+  const seq = s.seq;
+  const op = act.op || act.type;
+  const seat = act.seat || null;
+  const card = act.card || act.cardId || null;
+  const skip = act.skip != null ? Number(act.skip) : 0;
+  const mode = act.mode || null;
+  const boxBefore = s.box.length;
+  const holderBefore = s.holder;
+  const statusBefore = s.status;
+  const directionBefore = s.direction.slice();
+  let ok = true;
+  let code = null;
+  let handNo = null;
+  let rowCard = card;
+  let note = '';
+
+  const pushRow = () => {
+    const row = {
+      seq, op, seat, handNo, cardId: rowCard, ok, code, note,
+      skip: skip || 0, mode,
+      boxBefore, boxAfter: s.box.length,
+      holderBefore, holderAfter: s.holder,
+      boxStatusBefore: statusBefore, boxStatusAfter: s.status,
+      directionBefore: directionBefore.slice(), directionAfter: s.direction.slice(),
+      private: { S1: s.priv.S1.length, S2: s.priv.S2.length, S3: s.priv.S3.length },
+      public: s.pub.length, pendingCount: s.pending ? 1 : 0
+    };
+    s.rows.push(row);
+    return row;
+  };
+
+  if (op === 'select') {
+    if (s.holder !== seat || s.status !== 'open') { ok = false; code = 'NOT_HOLDER'; }
+    else if (s.pending) { ok = false; code = 'PENDING_EXISTS'; }
+    else {
+      const i = s.box.indexOf(card);
+      if (i < 0) { ok = false; code = 'CARD_NOT_IN_BOX'; }
+      else { s.box.splice(i, 1); s.pending = { seat, card, boxIndex: i }; }
+    }
+  } else if (op === 'pass' || op === 'discardPass' || op === 'discard') {
+    const isDiscard = op !== 'pass';
+    if (isDiscard && !s.ringExtras) { ok = false; code = RING_CODE_DISABLED; note = '弃传需要新能力'; }
+    else if (skip > 0 && !s.ringExtras) { ok = false; code = RING_CODE_DISABLED; note = '跳席需要新能力'; }
+    else if (!s.pending) { ok = false; code = 'NO_PENDING'; }
+    else if (seat && s.pending.seat !== seat) { ok = false; code = 'NOT_OWN_PENDING'; }
+    else {
+      const p = s.pending;
+      const order = s.direction.slice();
+      const sentTo = recipientIndep(order, p.seat, skip);
+      const no = s.records.length + 1;
+      handNo = no;
+      rowCard = p.card;
+      const outcome = isDiscard ? 'discarded' : 'kept';
+      if (isDiscard) s.pub.push(p.card);
+      else s.priv[p.seat].push(p.card);
+      s.records.push({
+        no, passSeq: seq, seat: p.seat, card: p.card, outcome, round: s.round,
+        boxAfterPass: s.box.length, fromSeat: p.seat, sentTo, skip,
+        direction: order, rerouted: false, originalSentTo: null, openedByNext: false, withdrawn: false
+      });
+      s.routeLog.push({
+        seq, kind: 'pass', handNo: no, fromSeat: p.seat, toSeat: sentTo,
+        skip, direction: order.slice(), outcome, round: s.round
+      });
+      s.pending = null;
+      s.fromSeat = p.seat;
+      s.holder = sentTo;
+      s.status = 'sealed';
+    }
+  } else if (op === 'reverseDirection' || op === 'reverse') {
+    if (!s.ringExtras) { ok = false; code = RING_CODE_DISABLED; note = '换向需要新能力'; }
+    else {
+      const useMode = mode || s.reverseMode || 'immediate';
+      const fromOrder = s.direction.slice();
+      const toOrder = reverseRingIndep(fromOrder);
+      const reversal = {
+        seq, mode: useMode, fromOrder, toOrder, atBoundary: s.status,
+        holderBefore: s.holder, rerouted: [], committedAt: null
+      };
+      if (useMode === 'deferred' && s.status === 'sealed') {
+        // 策略 B：当前在途包保留原环序，仅登记待提交环序。
+        s.stagedRing = toOrder.slice();
+        s.ringLog.push(reversal);
+      } else {
+        // 策略 A（或牌堆本就打开）：立即换环并重路由在途密封包。
+        s.direction = toOrder.slice();
+        s.stagedRing = null;
+        reversal.committedAt = seq;
+        if (s.status === 'sealed' && s.fromSeat) {
+          const sender = s.fromSeat;
+          const holder = s.holder;
+          const rec = s.records
+            .filter((r) => r.seat === sender && !r.withdrawn && r.sentTo === holder && r.round === s.round)
+            .pop();
+          if (rec && !rec.openedByNext) {
+            const newTo = recipientIndep(toOrder, sender, rec.skip || 0);
+            if (newTo !== holder) {
+              rec.originalSentTo = rec.sentTo;
+              rec.sentTo = newTo;
+              rec.rerouted = true;
+              s.holder = newTo;
+              s.routeLog.push({
+                seq, kind: 'reroute', handNo: rec.no, fromSeat: sender,
+                oldToSeat: holder, toSeat: newTo, skip: rec.skip || 0,
+                direction: toOrder.slice(), outcome: rec.outcome, round: rec.round
+              });
+              reversal.rerouted.push({
+                handNo: rec.no, seat: sender, cardId: rec.card, from: sender,
+                oldTo: holder, newTo, skip: rec.skip || 0
+              });
+            }
+          }
+        }
+        s.ringLog.push(reversal);
+      }
+    }
+  } else if (op === 'openPack') {
+    if (s.holder !== seat) { ok = false; code = 'NOT_HOLDER'; }
+    else if (s.status !== 'sealed') { ok = false; code = 'PACK_ALREADY_OPEN'; }
+    else {
+      s.status = 'open';
+      const last = s.records[s.records.length - 1];
+      if (last && last.sentTo === seat && !last.withdrawn) last.openedByNext = true;
+      if (s.stagedRing) {
+        s.direction = s.stagedRing.slice();
+        s.stagedRing = null;
+        const rev = s.ringLog[s.ringLog.length - 1];
+        if (rev && rev.mode === 'deferred') rev.committedAt = seq;
+      }
+    }
+  } else if (op === 'beginRound') {
+    s.round += 1;
+    s.rounds.push({ seq, round: s.round, seat });
+  } else {
+    ok = false; code = 'UNKNOWN_ACTION';
+  }
+
+  return pushRow();
+}
+
+function ringPerHand(s) {
+  return s.records.map((r) => ({
+    handNo: r.no, passSeq: r.passSeq, seat: r.seat, cardId: r.card,
+    outcome: r.outcome, round: r.round, boxRemaining: r.boxAfterPass,
+    from: r.fromSeat, to: r.sentTo, skip: r.skip || 0,
+    direction: r.direction.slice(), rerouted: !!r.rerouted,
+    originalSentTo: r.originalSentTo || null
+  }));
+}
+
+function ringFinal(s) {
+  return {
+    box: s.box.length, holder: s.holder, status: s.status, round: s.round,
+    boxIds: s.box.slice(),
+    private: { S1: s.priv.S1.length, S2: s.priv.S2.length, S3: s.priv.S3.length },
+    privateIds: { S1: s.priv.S1.slice(), S2: s.priv.S2.slice(), S3: s.priv.S3.slice() },
+    public: s.pub.length, publicIds: s.pub.slice(), pending: s.pending ? 1 : 0
+  };
+}
+
+function computeRingRun(sc, actions, opts) {
+  const s = newRingState(sc, opts);
+  (actions || []).forEach((act) => applyRing(s, act));
+  return {
+    ledger: s.rows,
+    perHand: ringPerHand(s),
+    final: ringFinal(s),
+    ringLog: s.ringLog.map((r) => ({
+      seq: r.seq, mode: r.mode, fromOrder: r.fromOrder.slice(), toOrder: r.toOrder.slice(),
+      holderBefore: r.holderBefore, rerouted: r.rerouted.map((x) => Object.assign({}, x)),
+      committedAt: r.committedAt
+    })),
+    routeLog: s.routeLog.map((r) => Object.assign({}, r, { direction: (r.direction || s.direction).slice() }))
+  };
+}
+
+/** 关闸探针：关闭新能力后先选 R01，再尝试新动作，必须被拒且状态不变。 */
+function ringGateProbe(labSc, op, extra) {
+  const s = newRingState(labSc, { ringExtras: false, reverseMode: 'immediate' });
+  applyRing(s, { op: 'select', seat: 'S1', card: 'R01' });
+  const row = applyRing(s, Object.assign({ op, seat: 'S1' }, extra || {}));
+  return {
+    op, ok: row.ok, code: row.code,
+    stateUnchanged: s.rows.length === 2 && !!s.pending && s.box.length === 8
+  };
+}
+
+function computeRingExtras() {
+  const lab = input.ringExtrasLab || {};
+  const rr = sc.ringReverse;
+  const hold = sc.ringReverseHold;
+  const offActions = (lab.ab && lab.ab.offActions) || [];
+  const pairs = (lab.orderSwap && lab.orderSwap.pairs) || [];
+  return {
+    meta: {
+      generator: 'tests/compute-expected.cjs computeRingExtras',
+      method: '第二实现：不加载 assets/engine.js，独立数组下标环数学 + 计数状态机推导换向 immediate/deferred、跳席重算、弃传公共堆、关闸与顺序交换。'
+    },
+    skipMatrix: ringSkipMatrixExpected(),
+    scenarios: {
+      ringReverse: computeRingRun(rr, rr.actions, { ringExtras: true, reverseMode: 'immediate' }),
+      ringReverseHold: computeRingRun(hold, hold.actions, { ringExtras: true, reverseMode: 'deferred' })
+    },
+    ab: {
+      off: computeRingRun(rr, offActions, { ringExtras: false, reverseMode: 'immediate' }),
+      gates: [
+        ringGateProbe(rr, 'reverseDirection', { mode: 'immediate' }),
+        ringGateProbe(rr, 'discardPass', {}),
+        ringGateProbe(rr, 'pass', { skip: 1 })
+      ]
+    },
+    orderSwap: pairs.map((p) => ({
+      name: p.name,
+      a: computeRingRun(rr, p.a.actions, p.a.overrides || {}),
+      b: computeRingRun(rr, p.b.actions, p.b.overrides || {})
+    }))
+  };
+}
+
 /* ---------------- 主流程：生成预期 ---------------- */
 
 const sc = input.scenarios;
@@ -322,7 +607,8 @@ const expected = {
     rowContract: 'ledger 每行对应一次动作（含被拒撤牌）；boxAfter 为动作后盒内张数；private 为三席私牌张数；seq 为该运行内从 1 开始的动作序号（分支续接基线序号）。'
   },
   scenarios: {},
-  concurrent: { lab: computeLab(sc.concurrentLastTwo) }
+  concurrent: { lab: computeLab(sc.concurrentLastTwo) },
+  ringExtras: computeRingExtras()
 };
 
 const linearKeys = ['canonical', 'withdrawBeforeOpen', 'practiceThree'];
@@ -403,3 +689,35 @@ tr.path.filter((p) => p.op === 'pass' || p.seq === 1 || p.returnedToOrigin).forE
 });
 console.log('\n== 并发协议交错预期 ==');
 console.log(JSON.stringify(expected.concurrent.lab, null, 2));
+
+/* ---------------- 环传新能力预期（人类可读） ---------------- */
+const re = expected.ringExtras;
+console.log('\n== 环向跳席矩阵独立预期（12 格）==');
+re.skipMatrix.forEach((r) => {
+  console.log('  ' + r.ring + ' ' + r.order.join('') + ' ' + r.seat + ' skip=' + r.skip +
+    ' => ' + r.recipient + (r.skipped ? '（跳过 ' + r.skipped + '）' : ''));
+});
+['ringReverse', 'ringReverseHold'].forEach((key) => {
+  const run = re.scenarios[key];
+  console.log('\n== ' + key + ' 每手流向独立预期 ==');
+  run.perHand.forEach((h) => {
+    console.log('  #' + h.handNo + ' seq' + h.passSeq + ' ' + h.seat + ' 选 ' + h.cardId +
+      ' [' + h.outcome + '] ' + h.seat + '→' + h.to + ' skip=' + h.skip +
+      (h.rerouted ? ' [改派自 ' + h.originalSentTo + ']' : '') + ' 盒余 ' + h.boxRemaining +
+      ' 环 ' + h.direction.join(''));
+  });
+  console.log('  终点：box=' + run.final.box + ' holder=' + run.final.holder + ' round=' + run.final.round +
+    ' private=' + JSON.stringify(run.final.privateIds) + ' public=' + JSON.stringify(run.final.publicIds));
+  console.log('  换向审计：' + run.ringLog.map((r) => 'seq' + r.seq + '/' + r.mode + ' ' + r.fromOrder.join('') + '→' +
+    r.toOrder.join('') + ' reroute=' + r.rerouted.length + ' committedAt=' + r.committedAt).join('；'));
+});
+console.log('\n== A/B 关闸探针独立预期 ==');
+re.ab.gates.forEach((g) => console.log('  ' + g.op + ' ok=' + g.ok + ' code=' + g.code + ' stateUnchanged=' + g.stateUnchanged));
+console.log('  off 终点：' + JSON.stringify(re.ab.off.final.privateIds) + ' public=' + JSON.stringify(re.ab.off.final.publicIds) +
+  ' 盒余序列=' + re.ab.off.perHand.map((h) => h.boxRemaining).join(','));
+re.orderSwap.forEach((p) => {
+  console.log('\n== 顺序交换：' + p.name + ' ==');
+  console.log('  A 终点 ' + JSON.stringify(p.a.final.privateIds) + ' box=' + p.a.final.boxIds.join(','));
+  console.log('  B 终点 ' + JSON.stringify(p.b.final.privateIds) + ' box=' + p.b.final.boxIds.join(',') +
+    ' B 改派手=' + p.b.perHand.filter((h) => h.rerouted).map((h) => '#' + h.handNo + '→' + h.originalSentTo + '改' + h.to).join(','));
+});

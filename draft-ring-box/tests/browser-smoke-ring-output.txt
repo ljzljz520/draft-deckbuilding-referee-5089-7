@@ -1,0 +1,72 @@
+  BROWSER PASS  页面加载且牌桌渲染
+  BROWSER PASS  全局 DraftBox 引擎已挂载
+  BROWSER PASS  内嵌参考输入已挂载
+  BROWSER PASS  内嵌环传剧本 ringReverse/ringReverseHold 与 lab 配置已挂载
+  BROWSER PASS  内嵌实际输出已挂载且为 59 项全过存档
+  BROWSER PASS  内嵌环传验收结果 DRAFT_RING_RESULTS 为 15/15 全过
+  BROWSER PASS  点选 K03 后传递按钮可用（先选取）
+  BROWSER PASS  传递后最新台账行盒余=11（输入后果可见）
+  BROWSER PASS  S1 面板私牌计数=1（选取已入账）
+  BROWSER PASS  S2 视图密封盒只见数量 11 — count=11
+  BROWSER PASS  S2 视图看不到盒面身份牌 — cardButtons=0
+  BROWSER PASS  刷新后出现本地本轮次序存档横幅
+  BROWSER PASS  「继续该轮」恢复存档：2 条台账且盒余 11
+  BROWSER PASS  场景A 开包前撤牌成功且说明盲复原 — 撤牌成功 —— 下家开包之前，信息未公开第 1 手 K03 按原索引插回盒中（盒内恢复 12 张），S1 私牌清零，牌盒回到 S1 打开。此即「未公开信息时可撤
+  BROWSER PASS  场景A 撤牌后可换选 K07 并传递
+  BROWSER PASS  场景B 查看私牌后撤牌被拒（相同按钮不同结果） — 撤牌被拒绝 —— WITHDRAW_CONTENT_VIEWED内容已经过查看（本席已查看私牌（所选牌身份已被知晓）），不能复原为盲选；请锁住该手或按桌规重新发包（状态未做任何改动）。同一个撤牌按钮，
+  BROWSER PASS  场景B 分支①锁手并继续环传
+  BROWSER PASS  三张协议卡渲染（锁定/安全预约/朴素） —  锁定后交接（生产采用） 安全 表锁把「校验归属 + 认领 + 交接」合成原子操作；后到请求直接收到 CARD_TAKE |  可撤销预约（带原子冲突校验） 安全 预约可撤销，但预约/确认都在登记表上原子校验；冲突即拒绝，不会双取。 交错次序总数 |  可撤销预约（朴素竞争 · 反面演示） 出现双取 两席都基于冻结快照各自检查、无原子冲突检查；交错竞争下同牌可被两人先后
+  BROWSER PASS  锁定后交接实时演练守恒证书
+  BROWSER PASS  朴素预约复现 B02 同牌双取事故 — ✗ 复现竞争事故：同一张 B02 被前后两人都取走
+          认领记录：S2→B02；S3→B02。朴素可撤销预约缺少原子冲突校验，
+          冻结快照上的「看起来空闲」在并发提交时失效。生产环传采用「锁定后交接」，由单
+  BROWSER PASS  交错矩阵行齐全（2+6+6+6=20） — rows=20
+  BROWSER PASS  T09 第3手后 seq=8 回到 S1 的标准答案渲染 — 
+          追踪 T09（原玩家 S1）
+          它随余牌沿 S1→S2→S3→S1 环传，在第 3 手传递后（动作 seq 8）回到原玩家 S1；
+               最终在第 9 手被 S3 选入私牌。独
+  BROWSER PASS  练习局每手剩余牌数表共 9 行且含所属玩家/公开时点 — rows=9
+  BROWSER PASS  T09 轨迹 26 个动作节点 — nodes=26
+  BROWSER PASS  练习页切换追踪牌 T01 后横幅与轨迹更新
+  BROWSER PASS  练习页切换 S2 视图后仍正常渲染（信息脱敏）
+  BROWSER PASS  浏览器内 verifyAll 54 项全过、无 FAIL — failItems=0
+  BROWSER PASS  实际输出存档面板含 59 通过（verifyAll 54）
+  BROWSER PASS  台账页 W2 基线与锁手/重发双分支表渲染
+  BROWSER PASS  台账页练习局全量 26 行台账
+  BROWSER PASS  台账页并发协议汇总表渲染
+  BROWSER PASS  台账页撤牌A 5 行台账与预期匹配列
+  BROWSER PASS  台账页 ringReverse 28 行且预期匹配列全部 ✓（独立计算器对账） — matchYes=28
+  BROWSER PASS  台账页 ringReverseHold（B 延后换向）28 行台账渲染
+  BROWSER PASS  ⑥ RingLab 15 项验收在浏览器内全部 PASS — pass=15
+  BROWSER PASS  ⑥ 反向+跳席收件环重算矩阵渲染 12 格 — cells=12
+  BROWSER PASS  ⑥ 两策略 A/B 边界与逐手对照含 R04 弃传
+  BROWSER PASS  ⑥ A/B 开关对照、行动先后交换、最后两席守恒证书齐备
+  BROWSER PASS  ⑥ 信息边界流向表：10 条公开流向（9 传递 + 1 改派） — {"rows":10,"reroutes":1}
+  BROWSER PASS  ⑥ 切 S2 席位视图：公开流向仍在但 R 卡身份不泄露 — {"ok":true,"leakedIds":[]}
+  BROWSER PASS  ⑥ 跳转后主桌场景选择器为 ringReverse
+  BROWSER PASS  环剧本 A 走完 28 步：末行盒后=0（每手剩余牌数复查） — lastBoxAfter=0
+  BROWSER PASS  环剧本 A 终点牌张身份全桌守恒 —  9牌张总数8私牌合计0在盒0暂存1公开区 身份恒等式：9 = 私牌(4+2+2) + 在盒 0 + 暂存 0 + 公开 1 ✓ 牌张身份全桌守恒：每张牌恰好有一个位置 
+  BROWSER PASS  具体情形：反向后再启一轮，公共弃牌堆恰为 R04 一张 — pub=1 [R04]
+  BROWSER PASS  环剧本 A 终点新手牌计数 S1=4 S2=2 S3=2（R01/R03/R05/R08 等） — 4 张|2 张|2 张
+  BROWSER PASS  顶部方向条随即时换向变为 D1（S1→S3→S2→S1） — S1→S3→S2→S1
+  BROWSER PASS  台账环列存在且高亮弃传/换向行（弃传≥1、换向≥1） — ringHeadIdx=8 discard=1 reverse=1
+  BROWSER PASS  关闭新能力：换向/语义/跳席控件禁用且方向条显示固定原环 — {"reverse":true,"mode":true,"skip":true,"discard":true,"ringPillOff":true}
+  BROWSER PASS  重新启用并切换语义 B：方向条即时显示 deferred 策略 pill
+  BROWSER PASS  ⑥ 跳转后主桌场景选择器为 ringReverseHold（语义 B 剧本）
+  BROWSER PASS  环剧本 B 走完 28 步：台账 28 行且末行盒后=0 — rows=28 lastBox=0
+  BROWSER PASS  环剧本 B 终点牌张身份全桌守恒：9 = 私牌(2+3+3) + 在盒 0 + 暂存 0 + 公开 1 —  9牌张总数8私牌合计0在盒0暂存1公开区 身份恒等式：9 = 私牌(2+3+3) + 在盒 0 + 暂存 0 + 公开 1 ✓ 牌张身份全桌守恒：每张牌恰好有一个位置 
+  BROWSER PASS  环剧本 B 公共弃牌堆恰为 R04 一张 — pub=[R04]
+  BROWSER PASS  A/B 语义对照：B 终点新手牌计数 S1=2 S2=3 S3=3（A 为 4/2/2，差异来自换向语义） — 2 张|3 张|3 张
+  BROWSER PASS  环剧本 B 交接走完后顶环落为 D1 且方向条保留「B 保留原轮次至交接」标记 — S1→S3→S2→S1 |  席1→席3→席2→ 席1（环回） 换向策略：B 保留原轮次至交接 
+  BROWSER PASS  手动跳席控件：D0 下 skip=1 预测 S1 越过紧邻下家 S2 → 席3
+  BROWSER PASS  手动组合①：D1+skip1 传递行重算 S1→席2（跳过新环紧邻席3），盒余 11、持盒 S2 密封且守恒 — {"box":"11","holder":"S2 · 密封","ring":"席1→席3→席2 → 席2 跳1","cons":" 12牌张总数1私牌合计11在盒0暂存0公开区 身份恒等式：12 = 私牌(1+0+0) + 在盒 11 + 暂存 0 + 公开 0 ✓ 牌张身份全桌守恒：每张牌恰好有一个位置 "}
+  BROWSER PASS  手动组合②：S2 开包后 D1+skip1 重算 S2→席3（跳过 S1），盒余 10 且 12=私(1+1+0)+盒10 守恒 — {"box":"10","holder":"S3 · 密封","ring":"席1→席3→席2 → 席3 跳1","cons":" 12牌张总数2私牌合计10在盒0暂存0公开区 身份恒等式：12 = 私牌(1+1+0) + 在盒 10 + 暂存 0 + 公开 0 ✓ 牌张身份全桌守恒：每张牌恰好有一个位置 "}
+  BROWSER PASS  载入参考输入文件成功提示 — 已载入参考输入：三人环传的小牌盒 · 参考输入（与内置一致）
+  BROWSER PASS  「存下本轮次序」触发 JSON 下载 — round-order-canonical-1796529836134.json
+  BROWSER PASS  浏览器无未捕获 pageerror
+  BROWSER PASS  浏览器控制台无错误
+
+============================================================
+ 浏览器冒烟：62 通过 / 0 失败（URL: file:///workspace/draft-ring-box/index.html）
+ 截图目录：/workspace/draft-ring-box/tests/screenshots（前缀 ring）
+============================================================

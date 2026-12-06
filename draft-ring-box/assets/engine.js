@@ -10,13 +10,49 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const SEAT_ORDER = ['S1', 'S2', 'S3'];
   const WITHDRAW_REJECT_CODE = 'WITHDRAW_CONTENT_VIEWED';
+  const RING_EXTRAS_DISABLED_CODE = 'RING_EXTRAS_DISABLED';
 
   function nextSeat(seat) {
     const i = SEAT_ORDER.indexOf(seat);
     return SEAT_ORDER[(i + 1) % SEAT_ORDER.length];
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 环向数学：换向 / 跳席时统一由这里重算收件环                            */
+  /* ------------------------------------------------------------------ */
+
+  /** 沿环序 order 从 seat 前进 steps 步（steps=1 即正常下家；skip 个跳过席位 => steps=1+skip）。 */
+  function ringStep(order, seat, steps) {
+    const ord = order && order.length ? order : SEAT_ORDER;
+    const i = ord.indexOf(seat);
+    if (i < 0) return null;
+    const n = ord.length;
+    const s = ((Number(steps) || 0) % n + n) % n;
+    return ord[(i + s) % n];
+  }
+
+  /** 一次传递的收件席：正常前进 1 步，再跳过 skip 席。 */
+  function recipientFor(orderOrState, seat, skip) {
+    const order = Array.isArray(orderOrState) ? orderOrState : (orderOrState && orderOrState.direction) || SEAT_ORDER;
+    return ringStep(order, seat, 1 + (Number(skip) || 0));
+  }
+
+  /** 反转环序（固定锚点 order[0]，便于展示 S1→S2→S3 与 S1→S3→S2 两种环）。 */
+  function reverseRingOrder(order) {
+    const ord = (order && order.length ? order : SEAT_ORDER).slice();
+    return [ord[0]].concat(ord.slice(1).reverse());
+  }
+
+  function ringLabel(order) {
+    const ord = order || SEAT_ORDER;
+    return ord.join('→') + '→' + ord[0];
+  }
+
+  function extrasOn(state) {
+    return !state.options || state.options.ringExtras !== false;
   }
 
   function seatName(state, id) {
@@ -59,12 +95,22 @@
   function createGame(spec) {
     spec = spec || {};
     const cards = spec.cards || [];
+    const ringOrder = (spec.direction && spec.direction.length ? spec.direction : SEAT_ORDER).slice();
     const state = {
       format: 'draft-ring-box/1',
       version: VERSION,
       scenarioId: spec.id || spec.scenarioId || 'custom',
       title: spec.title || '三人环传小牌盒',
-      direction: spec.direction || SEAT_ORDER.slice(),
+      direction: ringOrder, // 当前生效的收件环序（换向即时翻转；deferred 模式在交接完成时提交）
+      options: {
+        ringExtras: spec.ringExtras !== false, // 新能力总开关：轮次换向 / 弃传 / 跳席
+        reverseMode: spec.reverseMode || 'immediate' // immediate=按换向后席位重排在途包；deferred=保留原轮次直至交接
+      },
+      stagedRing: null, // deferred 模式下待交接完成后提交的新环序
+      ringLog: [], // 每次换向的审计记录（含两种策略下的在途包重路由）
+      routeLog: [], // 逐手公开流向（from→to / skip / 当时环序 / 结局），不含未选手牌身份
+      rounds: [], // 显式开启的新一轮记录
+      discardRecords: [], // 弃传动作入账的公开弃牌堆记录（身份可被裁判/断言核对）
       seats: spec.seats || [
         { id: 'S1', name: '席1', title: '东座', color: '#e0a458' },
         { id: 'S2', name: '席2', title: '南座', color: '#6fb7a8' },
@@ -179,6 +225,10 @@
       viewer: viewerSeat || 'REFEREE',
       referee,
       ring: state.direction.slice(),
+      ringLabel: ringLabel(state.direction),
+      ringExtras: !!extrasOn(state),
+      reverseMode: state.options ? state.options.reverseMode : 'immediate',
+      stagedRing: state.stagedRing ? state.stagedRing.slice() : null,
       box: {
         holder: state.box.holder,
         status: state.box.status,
@@ -192,13 +242,81 @@
         : null,
       hands: handView,
       privateViewed: Object.assign({}, state.privateViewed),
-      publicCount: state.publicZone.cards.length, // 公开区任何视图都只见数量
+      publicCount: state.publicZone.cards.length, // 公开区/公共弃牌堆任何视图都只见数量
       publicCards: referee ? state.publicZone.cards.slice() : null,
+      discardCount: state.discardRecords.length,
       handRecords: state.handRecords.map((r) => ({
         no: r.no, seat: r.seat, cardId: r.cardId, round: r.round,
-        status: r.status, withdrawn: !!r.withdrawn, locked: !!r.locked,
-        openedByNext: !!r.openedByNext, privateSeen: !!r.privateSeen
+        status: r.status, outcome: r.outcome || 'kept', withdrawn: !!r.withdrawn, locked: !!r.locked,
+        openedByNext: !!r.openedByNext, privateSeen: !!r.privateSeen,
+        sentTo: r.sentTo, skip: r.skip || 0, direction: (r.direction || SEAT_ORDER).slice(),
+        rerouted: !!r.rerouted, originalSentTo: r.originalSentTo || null
       }))
+    };
+  }
+
+  /**
+   * 逐手公开流向（任何视图都可看路线与张数；非裁判视图不附带牌张身份，
+   * 因而不会揭露仍在他人私牌/未选牌中的身份）。
+   */
+  function publicFlow(state, viewerSeat) {
+    const referee = !viewerSeat;
+    return state.routeLog.map((r) => ({
+      seq: r.seq, kind: r.kind || 'pass', handNo: r.handNo || null,
+      from: r.fromSeat, to: r.toSeat, oldTo: r.oldToSeat || null,
+      skip: r.skip || 0, direction: (r.direction || state.direction).slice(),
+      outcome: r.outcome || 'kept', round: r.round,
+      cardId: referee ? (r.cardId || (state.handRecords.find((h) => h.no === r.handNo) || {}).cardId || null) : null
+    }));
+  }
+
+  /**
+   * 匿名牌堆来源核对：换向后仍可沿『手记录 + 逐段流向 + 换向审计』回答
+   * 「当前这只密封牌堆由哪些手抽出过牌、经过哪些收件席、是否被换向改派」。
+   * 裁判视图给身份；席位视图只给路线与计数（牌堆身份仍按信息边界脱敏）。
+   */
+  function pileProvenance(state, viewerSeat) {
+    const referee = !viewerSeat;
+    const part = partition(state);
+    const chain = state.handRecords.map((r) => ({
+      handNo: r.no, passSeq: r.passSeq || null, seat: r.seat,
+      cardId: referee ? r.cardId : null,
+      outcome: r.outcome || 'kept', round: r.round,
+      withdrawn: !!r.withdrawn, locked: !!r.locked,
+      route: { from: r.fromSeat || r.seat, to: r.sentTo },
+      skip: r.skip || 0, direction: (r.direction || SEAT_ORDER).slice(),
+      rerouted: !!r.rerouted, originalSentTo: r.originalSentTo || null,
+      openedByNext: !!r.openedByNext
+    }));
+    return {
+      ok: part.ok,
+      total: part.total,
+      pile: {
+        holder: state.box.holder, status: state.box.status, round: state.box.round,
+        count: state.box.cards.length,
+        identities: referee ? state.box.cards.slice() : null
+      },
+      ring: {
+        effective: state.direction.slice(), label: ringLabel(state.direction),
+        staged: state.stagedRing ? state.stagedRing.slice() : null,
+        reversals: state.ringLog.map((r) => ({
+          seq: r.seq, mode: r.mode, seat: r.seat,
+          fromOrder: r.fromOrder.slice(), toOrder: r.toOrder.slice(),
+          atBoundary: r.atBoundary, holderBefore: r.holderBefore,
+          rerouted: (r.rerouted || []).map((x) => Object.assign({}, x)),
+          committedAt: r.committedAt || null
+        }))
+      },
+      chain,
+      routes: publicFlow(state, viewerSeat),
+      discards: state.discardRecords.map((d) => ({
+        seq: d.seq, handNo: d.handNo, seat: d.seat, round: d.round,
+        cardId: referee ? d.cardId : null, toSeat: d.toSeat, skip: d.skip || 0
+      })),
+      counts: part.counts,
+      identityEquation: part.counts && (part.total ===
+        (part.counts.private.S1 + part.counts.private.S2 + part.counts.private.S3) +
+        part.counts.box + part.counts.pending + part.counts.public)
     };
   }
 
@@ -213,7 +331,9 @@
       cardId: action.cardId || action.card || null,
       handNo: action.handNo != null ? action.handNo : null,
       seed: action.seed,
-      expect: action.expect || null
+      expect: action.expect || null,
+      mode: action.mode || null, // reverseDirection: immediate | deferred
+      skip: action.skip != null ? Number(action.skip) : 0 // 传递时跳过的席位数
     };
   }
 
@@ -228,6 +348,7 @@
     const boxBefore = state.box.cards.length;
     const holderBefore = state.box.holder;
     const statusBefore = state.box.status;
+    const directionBefore = state.direction.slice();
     let result;
     let rowCard = action.cardId;
     let rowHandNo = action.handNo;
@@ -235,8 +356,10 @@
 
     const baseRow = {
       seq, op: action.type, seat: action.seat, handNo: rowHandNo, cardId: rowCard,
+      skip: action.skip || 0, mode: action.mode || null,
       boxBefore, boxAfter: boxBefore, holderBefore, holderAfter: holderBefore,
       boxStatusBefore: statusBefore, boxStatusAfter: state.box.status,
+      directionBefore: directionBefore.slice(), directionAfter: directionBefore.slice(),
       private: { S1: state.hands.S1.length, S2: state.hands.S2.length, S3: state.hands.S3.length },
       public: state.publicZone.cards.length, pendingCount: state.pending ? 1 : 0,
       ok: true, code: null, note: ''
@@ -256,6 +379,24 @@
           result = doPass(state, action);
           const rec = state.handRecords[state.handRecords.length - 1];
           if (rec && rec.seat === action.seat && !rec.withdrawn) { rowHandNo = rec.no; baseRow.handNo = rec.no; baseRow.cardId = rec.cardId; }
+          break;
+        }
+        case 'discardPass':
+        case 'discard': {
+          result = doDiscardPass(state, action);
+          if (result.ok && result.handNo) {
+            baseRow.handNo = result.handNo; rowHandNo = result.handNo;
+            baseRow.cardId = result.cardId; rowCard = result.cardId;
+          }
+          break;
+        }
+        case 'reverseDirection':
+        case 'reverse': {
+          result = doReverseDirection(state, action);
+          break;
+        }
+        case 'beginRound': {
+          result = doBeginRound(state, action);
           break;
         }
         case 'openPack': {
@@ -292,13 +433,15 @@
     baseRow.boxAfter = state.box.cards.length;
     baseRow.holderAfter = state.box.holder;
     baseRow.boxStatusAfter = state.box.status;
+    baseRow.directionAfter = state.direction.slice();
     baseRow.private = { S1: state.hands.S1.length, S2: state.hands.S2.length, S3: state.hands.S3.length };
     baseRow.public = state.publicZone.cards.length;
     baseRow.pendingCount = state.pending ? 1 : 0;
     pushLedger(state, baseRow);
     pushEvent(state, 'action:' + action.type, {
       seq, seat: action.seat, ok: !!result.ok, code: result.code || null,
-      cardId: baseRow.cardId, handNo: baseRow.handNo, message: result.message || ''
+      cardId: baseRow.cardId, handNo: baseRow.handNo, skip: action.skip || 0,
+      direction: state.direction.slice(), message: result.message || ''
     });
     state.lastResult = result;
     return result;
@@ -331,40 +474,185 @@
     return ok({ restored: p.cardId });
   }
 
-  function doPass(state, a) {
+  /**
+   * 传递提交内核：把暂存牌按 outcome 入账（kept=进入送牌席私牌；discarded=进入公共弃牌堆），
+   * 并把余牌密封按『当前生效环序 + skip』交给收件席。反向/跳席同时发生时在此统一重算收件环。
+   */
+  function commitPendingPass(state, a, outcome) {
     if (!state.pending) return fail('NO_PENDING', '请先选取一张牌，再传递余牌');
     if (a.seat && state.pending.seat !== a.seat) return fail('NOT_OWN_PENDING', '只能传递本席选取后的余牌');
+    const skip = Math.max(0, Number(a.skip) || 0);
+    if (skip > 0 && !extrasOn(state)) {
+      return fail(RING_EXTRAS_DISABLED_CODE, '跳席需要先启用「轮次换向/弃传/跳席」新能力');
+    }
     const seat = state.pending.seat;
     const cardId = state.pending.cardId;
     const boxIndex = state.pending.boxIndex;
+    const order = state.direction.slice();
+    const sentTo = recipientFor(order, seat, skip);
     const no = state.handRecords.length + 1;
-    state.hands[seat].push(cardId);
+
+    if (outcome === 'discarded') {
+      state.publicZone.cards.push(cardId);
+      state.discardRecords.push({
+        seq: state.seq, handNo: no, seat, cardId, round: state.box.round,
+        skip, direction: order.slice(), toSeat: sentTo, at: new Date(0).toISOString()
+      });
+    } else {
+      state.hands[seat].push(cardId);
+    }
+
     const rec = {
       no, seat, cardId,
+      outcome: outcome || 'kept', // kept=选入私牌；discarded=弃传进入公共弃牌堆
       round: state.box.round,
       boxBeforeSelect: state.box.cards.length + 1,
       boxAfterPass: state.box.cards.length,
       restoreIndex: boxIndex,
-      handIndexInPrivate: state.hands[seat].length - 1,
+      handIndexInPrivate: outcome === 'discarded' ? -1 : state.hands[seat].length - 1,
       fromSeat: seat,
-      sentTo: nextSeat(seat),
-      status: 'committed', // committed | withdrawn | locked
+      sentTo,
+      skip,
+      direction: order.slice(),
+      rerouted: false,
+      originalSentTo: null,
+      status: 'committed', // committed | withdrawn | locked | discarded
       withdrawn: false,
       locked: false,
       openedByNext: false,
       privateSeen: !!state.privateViewed[seat],
       passSeq: state.seq
     };
+    if (outcome === 'discarded') rec.status = 'discarded';
     state.handRecords.push(rec);
+    state.routeLog.push({
+      seq: state.seq, handNo: no, fromSeat: seat, toSeat: sentTo,
+      skip, direction: order.slice(), outcome: rec.outcome, round: state.box.round
+    });
     state.pending = null;
     state.box.fromSeat = seat;
-    state.box.holder = rec.sentTo;
+    state.box.holder = sentTo;
     state.box.status = 'sealed';
-    pushEvent(state, 'pack-passed', {
-      handNo: no, seat, cardId, to: rec.sentTo,
-      remaining: state.box.cards.length, sealed: true
+    pushEvent(state, outcome === 'discarded' ? 'discard-pass' : 'pack-passed', {
+      handNo: no, seat, cardId, to: sentTo, skip, direction: order.slice(),
+      remaining: state.box.cards.length, sealed: true, outcome: rec.outcome,
+      publicCount: state.publicZone.cards.length
     });
-    return ok({ handNo: no, cardId, sentTo: rec.sentTo, remaining: state.box.cards.length });
+    return ok({
+      handNo: no, cardId, sentTo, skip, direction: order.slice(),
+      outcome: rec.outcome, remaining: state.box.cards.length,
+      publicCount: state.publicZone.cards.length
+    });
+  }
+
+  function doPass(state, a) {
+    return commitPendingPass(state, a, 'kept');
+  }
+
+  function doDiscardPass(state, a) {
+    if (!extrasOn(state)) {
+      return fail(RING_EXTRAS_DISABLED_CODE, '弃传动作需要先启用「轮次换向/弃传/跳席」新能力');
+    }
+    return commitPendingPass(state, a, 'discarded');
+  }
+
+  /**
+   * 轮次换向。
+   * mode='immediate'（按换向后席位重排待传牌）：立即翻转生效环序；若存在『已送出、
+   * 仍密封在收件席且对方未开包』的在途牌包，则按新环序从送牌席重算收件席并改派。
+   * mode='deferred'（保留原传递轮次直至交接）：只登记待提交环序，当前在途包仍走原收件环，
+   * 等收件席 openPack 完成交接时才提交新环序（若换向时牌堆本就打开，则下一手即生效）。
+   */
+  function doReverseDirection(state, a) {
+    if (!extrasOn(state)) {
+      return fail(RING_EXTRAS_DISABLED_CODE, '轮次换向需要先启用「轮次换向/弃传/跳席」新能力');
+    }
+    if (a.seat && SEAT_ORDER.indexOf(a.seat) < 0) return fail('BAD_SEAT', '缺少有效换向席位');
+    const mode = a.mode || state.options.reverseMode || 'immediate';
+    if (mode !== 'immediate' && mode !== 'deferred') {
+      return fail('BAD_REVERSE_MODE', '换向策略只能是 immediate 或 deferred');
+    }
+    const fromOrder = state.direction.slice();
+    const toOrder = reverseRingOrder(fromOrder);
+    const reversal = {
+      seq: state.seq, seat: a.seat || null, mode,
+      fromOrder, toOrder, atBoundary: state.box.status,
+      holderBefore: state.box.holder, rerouted: [], committedAt: null
+    };
+
+    if (mode === 'deferred') {
+      if (state.box.status === 'sealed') {
+        // 当前交接尚未完成：保留原轮次与原收件席，待开包交接时提交。
+        state.stagedRing = toOrder.slice();
+        state.ringLog.push(reversal);
+        pushEvent(state, 'direction-reverse-staged', {
+          mode, fromOrder, toOrder, effective: fromOrder.slice(),
+          holder: state.box.holder, note: '保留原传递轮次直至收件席开包交接'
+        });
+        return ok({ mode, direction: fromOrder.slice(), staged: toOrder.slice(), effective: fromOrder.slice(), awaitingOpen: true, rerouted: [] });
+      }
+      // 牌堆已打开（上一交接已完成或开局）：没有在途交接，新环序立即对下一手生效。
+      state.direction = toOrder.slice();
+      state.stagedRing = null;
+      reversal.committedAt = state.seq;
+      state.ringLog.push(reversal);
+      pushEvent(state, 'direction-reversed', { mode, fromOrder, toOrder, rerouted: [], committed: 'at-open-boundary' });
+      return ok({ mode, direction: toOrder.slice(), staged: null, awaitingOpen: false, rerouted: [] });
+    }
+
+    // immediate：立即换环，并重算在途密封包的收件环。
+    state.direction = toOrder.slice();
+    state.stagedRing = null;
+    const rerouted = rerouteInFlightPack(state, toOrder, reversal);
+    reversal.rerouted = rerouted;
+    reversal.committedAt = state.seq;
+    state.ringLog.push(reversal);
+    pushEvent(state, 'direction-reversed', {
+      mode, fromOrder, toOrder, rerouted,
+      note: rerouted.length ? '已按换向后席位重排在途匿名牌堆的收件环' : '当前无在途密封包，新环序作用于下一手'
+    });
+    return ok({ mode, direction: toOrder.slice(), staged: null, awaitingOpen: false, rerouted });
+  }
+
+  /** 按新环序重路由当前在途、未开包的密封牌包；返回改派明细（同时改写手记录与盒持盒席，留审计字段）。 */
+  function rerouteInFlightPack(state, newOrder, reversal) {
+    const out = [];
+    if (state.box.status !== 'sealed' || !state.box.fromSeat) return out;
+    const sender = state.box.fromSeat;
+    const holder = state.box.holder;
+    const rec = state.handRecords
+      .filter((r) => r.seat === sender && !r.withdrawn && r.sentTo === holder && r.round === state.box.round)
+      .pop();
+    if (!rec || rec.openedByNext) return out;
+    const newTo = recipientFor(newOrder, sender, rec.skip || 0);
+    if (newTo === holder) return out;
+    rec.originalSentTo = rec.sentTo;
+    rec.sentTo = newTo;
+    rec.rerouted = true;
+    rec.rerouteSeq = state.seq;
+    rec.directionAfter = newOrder.slice();
+    state.box.holder = newTo;
+    state.routeLog.push({
+      seq: state.seq, handNo: rec.no, kind: 'reroute', fromSeat: sender,
+      oldToSeat: holder, toSeat: newTo, skip: rec.skip || 0,
+      direction: newOrder.slice(), outcome: rec.outcome, round: rec.round
+    });
+    out.push({ handNo: rec.no, seat: sender, cardId: rec.cardId, from: sender, oldTo: holder, newTo, skip: rec.skip || 0 });
+    pushEvent(state, 'pack-rerouted', {
+      handNo: rec.no, seat: sender, oldTo: holder, to: newTo,
+      skip: rec.skip || 0, direction: newOrder.slice(), cardId: rec.cardId
+    });
+    return out;
+  }
+
+  /** 显式开启新一轮（轮次计数 +1，不移动牌张；用于「反向传牌后再启一轮」的边界标记）。 */
+  function doBeginRound(state, a) {
+    if (a.seat && SEAT_ORDER.indexOf(a.seat) < 0) return fail('BAD_SEAT', '缺少有效席位');
+    state.box.round += 1;
+    const rec = { seq: state.seq, round: state.box.round, seat: a.seat || null, at: state.seq };
+    state.rounds.push(rec);
+    pushEvent(state, 'round-begun', { round: state.box.round, seat: a.seat || null });
+    return ok({ round: state.box.round });
   }
 
   function doOpenPack(state, a) {
@@ -379,11 +667,25 @@
       last.openedByNext = true;
       last.openSeq = state.seq;
     }
+    // deferred 换向：收件席开包即本次交接完成，此刻提交保留期内的新环序。
+    let ringCommitted = null;
+    if (state.stagedRing) {
+      ringCommitted = state.stagedRing.slice();
+      state.direction = state.stagedRing.slice();
+      state.stagedRing = null;
+      const rev = state.ringLog[state.ringLog.length - 1];
+      if (rev && rev.mode === 'deferred') rev.committedAt = state.seq;
+      pushEvent(state, 'direction-reversed-committed', {
+        seq: state.seq, seat: a.seat, direction: ringCommitted,
+        note: '原传递轮次已随开包交接完成，换向后环序自此手之后生效'
+      });
+    }
     pushEvent(state, 'pack-opened', {
       seat: a.seat, round: state.box.round,
-      cardIds: state.box.cards.slice(), count: state.box.cards.length
+      cardIds: state.box.cards.slice(), count: state.box.cards.length,
+      direction: state.direction.slice(), ringCommitted
     });
-    return ok({ openedBy: a.seat, count: state.box.cards.length, cardIds: state.box.cards.slice() });
+    return ok({ openedBy: a.seat, count: state.box.cards.length, cardIds: state.box.cards.slice(), direction: state.direction.slice(), ringCommitted });
   }
 
   function doViewPrivate(state, a) {
@@ -722,6 +1024,310 @@
   };
 
   /* ------------------------------------------------------------------ */
+  /* 环向换向 / 弃传 / 跳席 对照实验室（Node 结果脚本与浏览器新标签共用）     */
+  /* ------------------------------------------------------------------ */
+
+  const RingLab = {
+    /** 跳席 × 环向 的收件环重算矩阵（纯函数，独立可核对）。 */
+    skipMatrix() {
+      const d0 = SEAT_ORDER.slice(); // S1→S2→S3→S1
+      const d1 = reverseRingOrder(d0); // S1→S3→S2→S1
+      const rows = [];
+      [['原方向 D0', d0], ['换向 D1', d1]].forEach(([label, order]) => {
+        SEAT_ORDER.forEach((seat) => {
+          [0, 1].forEach((skip) => {
+            rows.push({
+              ring: label, order: order.slice(), seat, skip,
+              steps: 1 + skip, recipient: recipientFor(order, seat, skip),
+              skipped: skip === 1 ? ringStep(order, seat, 1) : null // 被跳过的紧邻下家
+            });
+          });
+        });
+      });
+      return rows;
+    },
+
+    compactLedger(state) {
+      return state.ledger.map((r) => ({
+        seq: r.seq, op: r.op, seat: r.seat, handNo: r.handNo, cardId: r.cardId,
+        ok: r.ok, code: r.code || null, skip: r.skip || 0, mode: r.mode || null,
+        boxBefore: r.boxBefore, boxAfter: r.boxAfter,
+        holderBefore: r.holderBefore, holderAfter: r.holderAfter,
+        boxStatusAfter: r.boxStatusAfter,
+        directionAfter: (r.directionAfter || state.direction).slice(),
+        private: { S1: r.private.S1, S2: r.private.S2, S3: r.private.S3 },
+        public: r.public, pendingCount: r.pendingCount, note: r.note || ''
+      }));
+    },
+
+    perHand(state) {
+      return state.handRecords.map((r) => ({
+        handNo: r.no, passSeq: r.passSeq || null, seat: r.seat, cardId: r.cardId,
+        outcome: r.outcome || 'kept', round: r.round,
+        boxRemaining: r.boxAfterPass,
+        from: r.fromSeat || r.seat, to: r.sentTo,
+        skip: r.skip || 0, direction: (r.direction || SEAT_ORDER).slice(),
+        rerouted: !!r.rerouted, originalSentTo: r.originalSentTo || null,
+        withdrawn: !!r.withdrawn, locked: !!r.locked
+      }));
+    },
+
+    /** 跑一个剧本并提取每手剩余牌数 / 流向 / 终态分区 / 逐动作守恒 / 行动权追溯。 */
+    runPlaybook(input, scenarioKey, actions, overrides) {
+      const sc = input.scenarios[scenarioKey] || {};
+      const spec = Object.assign({}, input, sc, { seats: input.seats }, overrides || {});
+      const { state, results } = replay(spec, actions || sc.actions);
+      let everyStepConserved = true;
+      const g = createGame(spec);
+      (actions || sc.actions || []).forEach((act) => { dispatch(g, act); if (!partition(g).ok) everyStepConserved = false; });
+      const part = partition(state);
+      // 行动权追溯：每个提交行（pass/discardPass）动作开始时持盒席必须就是动作席。
+      const rights = [];
+      state.ledger.forEach((r) => {
+        if (r.op === 'pass' || r.op === 'discardPass') {
+          rights.push({
+            seq: r.seq, op: r.op, actor: r.seat, holderBefore: r.holderBefore,
+            actorHeldRights: r.seat === r.holderBefore,
+            recipientAfter: r.holderAfter, boxAfter: r.boxAfter
+          });
+        }
+      });
+      return {
+        scenarioKey,
+        specOptions: { ringExtras: spec.ringExtras !== false, reverseMode: spec.reverseMode || 'immediate' },
+        ok: results.every((r) => r.ok !== false) || results.length === 0,
+        failedActions: results.map((r, i) => ({ seq: i + 1, ok: r.ok, code: r.code || null, message: r.message || '' }))
+          .filter((x) => !x.ok),
+        ledger: RingLab.compactLedger(state),
+        perHand: RingLab.perHand(state),
+        flow: publicFlow(state),
+        provenance: pileProvenance(state),
+        final: {
+          box: state.box.cards.length, holder: state.box.holder, status: state.box.status, round: state.box.round,
+          boxIds: state.box.cards.slice(),
+          private: { S1: state.hands.S1.length, S2: state.hands.S2.length, S3: state.hands.S3.length },
+          privateIds: { S1: state.hands.S1.slice(), S2: state.hands.S2.slice(), S3: state.hands.S3.slice() },
+          public: state.publicZone.cards.length, publicIds: state.publicZone.cards.slice(),
+          pending: state.pending ? 1 : 0
+        },
+        conservation: { ok: part.ok, total: part.total, counts: part.counts, duplicates: part.duplicates, missing: part.missing, extra: part.extra },
+        everyStepConserved,
+        actionRightsTrace: rights,
+        ringLog: state.ringLog.map((r) => ({
+          seq: r.seq, mode: r.mode, fromOrder: r.fromOrder.slice(), toOrder: r.toOrder.slice(),
+          holderBefore: r.holderBefore, rerouted: r.rerouted || [], committedAt: r.committedAt || null
+        }))
+      };
+    },
+
+    /** 同一输入下『新能力关 / 开』A/B：关=纯旧环序剧本（仅 select/pass/open）；开=换向·弃传完整剧本。 */
+    abToggle(input) {
+      const lab = input.ringExtrasLab || {};
+      const offActions = (lab.ab && lab.ab.offActions) || [];
+      const off = RingLab.runPlaybook(input, 'ringReverse', offActions, { ringExtras: false, reverseMode: 'immediate' });
+      const on = RingLab.runPlaybook(input, 'ringReverse', input.scenarios.ringReverse.actions, { ringExtras: true });
+      // 开关闸门探针：关闭时新动作必须被拒绝且不改状态。
+      const gateProbe = (op, extra) => {
+        const spec = Object.assign({}, input, input.scenarios.ringReverse, { seats: input.seats, ringExtras: false });
+        const g = createGame(spec);
+        dispatch(g, { op: 'select', seat: 'S1', card: 'R01' });
+        const r = dispatch(g, Object.assign({ op, seat: 'S1' }, extra || {}));
+        return { op, ok: !!r.ok, code: r.code || null, stateUnchanged: g.ledger.length === 2 && !!g.pending && g.box.cards.length === 8 };
+      };
+      const gates = [
+        gateProbe('reverseDirection', { mode: 'immediate' }),
+        gateProbe('discardPass', {}),
+        gateProbe('pass', { skip: 1 })
+      ];
+      const countDiff = on.ledger.map((row, i) => {
+        const o = off.ledger[i];
+        return {
+          seqOn: row.seq, opOn: row.op, boxAfterOn: row.boxAfter,
+          privateOn: row.private, publicOn: row.public, holderAfterOn: row.holderAfter, directionOn: row.directionAfter,
+          offAtSameIndex: o ? { seqOff: o.seq, opOff: o.op, boxAfterOff: o.boxAfter, privateOff: o.private, publicOff: o.public, holderAfterOff: o.holderAfter, directionOff: o.directionAfter } : null
+        };
+      });
+      const handCountOff = off.perHand.map((h) => ({ handNo: h.handNo, boxRemaining: h.boxRemaining, seat: h.seat, to: h.to, outcome: h.outcome }));
+      const handCountOn = on.perHand.map((h) => ({ handNo: h.handNo, boxRemaining: h.boxRemaining, seat: h.seat, to: h.to, outcome: h.outcome, skip: h.skip, rerouted: h.rerouted }));
+      return { off, on, gates, handCountOff, handCountOn, countDiff };
+    },
+
+    /** 交换行动先后：成对剧本终点身份/计数一致，且每行剩余牌数可追溯到行动权方。 */
+    orderSwap(input) {
+      const pairs = ((input.ringExtrasLab && input.ringExtrasLab.orderSwap && input.ringExtrasLab.orderSwap.pairs) || []);
+      return pairs.map((p) => {
+        const a = RingLab.runPlaybook(input, p.scenarioKey || 'ringReverse', p.a.actions, p.a.overrides);
+        const b = RingLab.runPlaybook(input, p.scenarioKey || 'ringReverse', p.b.actions, p.b.overrides);
+        const samePartition = JSON.stringify(a.final.privateIds) === JSON.stringify(b.final.privateIds) &&
+          JSON.stringify(a.final.publicIds) === JSON.stringify(b.final.publicIds) &&
+          JSON.stringify(a.final.boxIds) === JSON.stringify(b.final.boxIds) &&
+          a.final.box === b.final.box;
+        const sameHandCounts = JSON.stringify(a.perHand.map((h) => h.boxRemaining)) ===
+          JSON.stringify(b.perHand.map((h) => h.boxRemaining));
+        const traceA = a.actionRightsTrace.every((r) => r.actorHeldRights);
+        const traceB = b.actionRightsTrace.every((r) => r.actorHeldRights);
+        return {
+          name: p.name, description: p.description || '',
+          a: { label: p.a.label, ledger: a.ledger, perHand: a.perHand, final: a.final, conservation: a.conservation, everyStepConserved: a.everyStepConserved, rightsTraceOk: traceA },
+          b: { label: p.b.label, ledger: b.ledger, perHand: b.perHand, final: b.final, conservation: b.conservation, everyStepConserved: b.everyStepConserved, rightsTraceOk: traceB },
+          endStatesEqual: samePartition, handCountSequencesEqual: sameHandCounts,
+          traceabilityOk: traceA && traceB,
+          ok: samePartition && sameHandCounts && traceA && traceB && a.everyStepConserved && b.everyStepConserved && a.conservation.ok && b.conservation.ok
+        };
+      });
+    },
+
+    /** 两策略对照：同一前缀到换向边界，immediate 重排在途包 vs deferred 保留原轮次至开包交接。 */
+    comparePolicies(input) {
+      const immediate = RingLab.runPlaybook(input, 'ringReverse', input.scenarios.ringReverse.actions, { ringExtras: true, reverseMode: 'immediate' });
+      const deferred = RingLab.runPlaybook(input, 'ringReverseHold', input.scenarios.ringReverseHold.actions, { ringExtras: true, reverseMode: 'deferred' });
+      const revI = immediate.ringLog[0] || null;
+      const revD = deferred.ringLog[0] || null;
+      const boundary = {
+        // 换向动作那一行的持盒后席位：immediate=重算后的 S1；deferred=仍为原收件 S3
+        immediateReverseRow: immediate.ledger.find((r) => r.op === 'reverseDirection') || null,
+        deferredReverseRow: deferred.ledger.find((r) => r.op === 'reverseDirection') || null,
+        immediateReroute: revI && revI.rerouted ? revI.rerouted : [],
+        deferredStaged: !!(revD && deferred.ledger.some((r) => r.op === 'openPack' && r.directionAfter.join(',') === 'S1,S3,S2'))
+      };
+      const flowDiff = immediate.perHand.map((h, i) => {
+        const d = deferred.perHand[i];
+        return {
+          handNo: h.handNo,
+          immediate: { seat: h.seat, cardId: h.cardId, boxRemaining: h.boxRemaining, to: h.to, outcome: h.outcome, skip: h.skip, rerouted: h.rerouted },
+          deferred: d ? { seat: d.seat, cardId: d.cardId, boxRemaining: d.boxRemaining, to: d.to, outcome: d.outcome, skip: d.skip, rerouted: d.rerouted } : null,
+          boxCountSame: d ? h.boxRemaining === d.boxRemaining : null,
+          flowSame: d ? h.to === d.to && h.seat === d.seat : null
+        };
+      });
+      return { immediate, deferred, boundary, flowDiff };
+    },
+
+    /** 最后两席同时改选：复用并发实验室，并给出全桌守恒证书。 */
+    lastTwo(input) {
+      const cl = input.scenarios.concurrentLastTwo;
+      const cmp = Lab.compare(cl);
+      const locked = cmp.summary['locked-handoff'];
+      const safe = cmp.summary['revocable-safe'];
+      const naive = cmp.summary['revocable-naive'];
+      const revoke = cmp.summary.revoke;
+      return {
+        scenario: 'concurrentLastTwo', target: cl.target, lastTwo: cl.lastTwo,
+        lockedHandoff: locked, revocableSafe: safe, revocableNaive: naive, revoke,
+        productionConservationOk: locked.badSchedules === 0 && safe.badSchedules === 0 && revoke.badSchedules === 0,
+        naiveHazardReproduced: naive.doubleTakeSchedules === 6 && naive.badSchedules === 6,
+        certificate: '最后两席 ' + cl.lastTwo.join(' 与 ') + ' 同时改选 ' + cl.target +
+          '：锁定后交接 ' + locked.schedules + ' 个交错全部守恒（0 双取）；安全可撤销预约 ' +
+          safe.schedules + ' 交错全部守恒；朴素预约 ' + naive.doubleTakeSchedules + '/' + naive.schedules + ' 复现双取（反面）。'
+      };
+    },
+
+    /** 汇总全部新能力验收项，产出可存档的结果报告（Node 脚本与浏览器标签共用）。 */
+    buildReport(input) {
+      const checks = [];
+      const add = (id, name, ok, detail) => checks.push({ id, name, ok: !!ok, detail: detail || '' });
+
+      const matrix = RingLab.skipMatrix();
+      const combo = matrix.find((r) => r.ring.indexOf('换向') >= 0 && r.seat === 'S1' && r.skip === 1);
+      const comboS2 = matrix.find((r) => r.ring.indexOf('换向') >= 0 && r.seat === 'S2' && r.skip === 1);
+      add('skip-ring-recompute', '反向传牌 + 跳过一席同时发生：收件环按换向后环序重算（D1 S1 skip1→S2；D1 S2 skip1→S3）',
+        combo && combo.recipient === 'S2' && comboS2 && comboS2.recipient === 'S3',
+        JSON.stringify(combo) + ' / ' + JSON.stringify(comboS2));
+      add('skip-matrix-complete', '跳席矩阵覆盖 2 环序 × 3 席 × 2 跳席 = 12 个收件结果', matrix.length === 12, 'rows=' + matrix.length);
+
+      const pol = RingLab.comparePolicies(input);
+      const ir = pol.boundary.immediateReverseRow, dr = pol.boundary.deferredReverseRow;
+      add('policy-immediate-reroutes', '策略A『按换向后席位重排待传牌』：换向行持盒后由 S3 重算为 S1，手#2 留 rerouted 审计',
+        ir && ir.holderAfter === 'S1' && pol.boundary.immediateReroute.length === 1 &&
+        pol.boundary.immediateReroute[0].oldTo === 'S3' && pol.boundary.immediateReroute[0].newTo === 'S1',
+        'immediateReverseRow=' + JSON.stringify(ir && { holderBefore: ir.holderBefore, holderAfter: ir.holderAfter, directionAfter: ir.directionAfter }) +
+        ' reroute=' + JSON.stringify(pol.boundary.immediateReroute));
+      add('policy-deferred-keeps-leg', '策略B『保留原传递轮次直至交接』：换向行持盒后仍为 S3、环序不变，S3 开包后才提交 D1',
+        dr && dr.holderAfter === 'S3' && JSON.stringify(dr.directionAfter) === JSON.stringify(['S1', 'S2', 'S3']) && pol.boundary.deferredStaged,
+        'deferredReverseRow=' + JSON.stringify(dr && { holderBefore: dr.holderBefore, holderAfter: dr.holderAfter, directionAfter: dr.directionAfter }) +
+        ' committedAfterOpen=' + pol.boundary.deferredStaged);
+      add('policy-both-conserved', '两策略全程每动作牌张身份守恒，终点计数各自闭合',
+        pol.immediate.everyStepConserved && pol.deferred.everyStepConserved &&
+        pol.immediate.conservation.ok && pol.deferred.conservation.ok,
+        'immediate=' + JSON.stringify(pol.immediate.conservation.counts) + ' deferred=' + JSON.stringify(pol.deferred.conservation.counts));
+      const boxCountsSame = pol.flowDiff.every((f) => f.boxCountSame);
+      add('policy-per-hand-counts', '两策略每手传递后盒余同为 8..0（差异只在收件流向与取牌席位），可逐手复查',
+        boxCountsSame && pol.immediate.perHand.length === 9,
+        pol.flowDiff.map((f) => '#' + f.handNo + ' 盒余' + f.immediate.boxRemaining + '/' + f.deferred.boxRemaining +
+          ' 流向 ' + f.immediate.seat + '→' + f.immediate.to + ' vs ' + f.deferred.seat + '→' + f.deferred.to).join('；'));
+      add('provenance-after-reversal', '换向后仍可核对匿名牌堆来源：链含 9 手、换向审计与改派记录',
+        pol.immediate.provenance.chain.length === 9 && pol.immediate.ringLog.length === 1 &&
+        pol.immediate.provenance.routes.some((r) => r.kind === 'reroute'),
+        'chain=' + pol.immediate.provenance.chain.length + ' reversals=' + pol.immediate.ringLog.length +
+        ' routes=' + pol.immediate.provenance.routes.length);
+
+      const ab = RingLab.abToggle(input);
+      add('ab-gates-when-off', '关闭新能力时换向/弃传/跳席三个新动作均被 RING_EXTRAS_DISABLED 拒绝且状态不变',
+        ab.gates.every((g) => !g.ok && g.code === RING_EXTRAS_DISABLED_CODE && g.stateUnchanged),
+        JSON.stringify(ab.gates));
+      add('ab-off-legacy-counts', '同输入关闭新能力：旧环序 9 手盒余 8..0，终态私牌 3/3/3、公共弃牌 0',
+        ab.off.perHand.length === 9 && ab.off.perHand.map((h) => h.boxRemaining).join(',') === '8,7,6,5,4,3,2,1,0' &&
+        ab.off.final.private.S1 === 3 && ab.off.final.private.S2 === 3 && ab.off.final.private.S3 === 3 && ab.off.final.public === 0,
+        JSON.stringify({ perHand: ab.handCountOff, final: ab.off.final }));
+      add('ab-on-new-counts', '同一输入启用新能力：9 手盒余仍 8..0，但 R04 弃传入公共堆、收件环随换向/跳席改变',
+        ab.on.perHand.length === 9 && ab.on.final.publicIds.join(',') === 'R04' && ab.on.final.public === 1 &&
+        ab.on.final.private.S1 === 4 && ab.on.final.private.S2 === 2 && ab.on.final.private.S3 === 2 &&
+        ab.on.perHand.some((h) => h.outcome === 'discarded' && h.cardId === 'R04') &&
+        ab.on.perHand.find((h) => h.handNo === 3).to === 'S2' &&
+        ab.on.perHand.find((h) => h.handNo === 2).rerouted === true,
+        JSON.stringify({ perHand: ab.handCountOn, final: { private: ab.on.final.private, privateIds: ab.on.final.privateIds, publicIds: ab.on.final.publicIds } }));
+      const abHandDiff = ab.handCountOn.map((h, i) => {
+        const o = ab.handCountOff[i] || {};
+        return {
+          handNo: h.handNo, boxSame: h.boxRemaining === o.boxRemaining,
+          flowChanged: h.seat !== o.seat || h.to !== o.to || h.outcome !== o.outcome ||
+            (h.skip || 0) !== (o.skip || 0) || !!h.rerouted
+        };
+      });
+      const changedHands = abHandDiff.filter((d) => d.flowChanged).map((d) => '#' + d.handNo);
+      add('ab-difference-attributable', '开/关两次按手号读取每手剩余牌数：盒余序列完全相同（8..0），但 ' + changedHands.join('、') +
+        ' 的取牌席/流向/结局不同，差异可归因于本次能力选择（同牌盒、同选牌次序 R01..R09）',
+        abHandDiff.length === 9 && abHandDiff.every((d) => d.boxSame) && changedHands.length >= 4 &&
+        ab.on.conservation.ok && ab.off.conservation.ok,
+        '盒余逐手相同；流向改变的手：' + changedHands.join(','));
+
+      const swaps = RingLab.orderSwap(input);
+      swaps.forEach((s) => {
+        add('order-swap:' + s.name, '交换行动先后后每手剩余牌数仍可追溯至取得行动权的一方（' + s.name + '）',
+          s.ok, s.description + '；A 权追溯=' + s.traceabilityOk + ' 终点相等=' + s.endStatesEqual + ' 盒余序列相等=' + s.handCountSequencesEqual);
+      });
+
+      const lt = RingLab.lastTwo(input);
+      add('last-two-conservation-recorded', '最后两席同时改选：锁定交接/安全预约全部交错全桌身份守恒，朴素反面 6/6 复现双取',
+        lt.productionConservationOk && lt.naiveHazardReproduced, lt.certificate);
+
+      // 全部剧本逐动作守恒总览
+      const runs = [pol.immediate, pol.deferred, ab.off, ab.on].concat(swaps.flatMap((s) => [s.a, s.b]));
+      const allConserved = runs.every((r) => r.everyStepConserved && r.conservation.ok);
+      add('all-ring-runs-conservation', '本次全部环传运行（两策略/A-B/顺序交换）每个动作后牌张身份全桌守恒', allConserved,
+        runs.map((r) => (r.scenarioKey || 'swap') + ':' + (r.conservation.ok ? 'ok' : 'BAD')).join(' '));
+
+      const passed = checks.filter((c) => c.ok).length;
+      return {
+        artifact: 'draft-ring-box/ring-extras-results',
+        engineVersion: VERSION,
+        generatedBy: 'assets/engine.js RingLab.buildReport（Node tests/ring-extras-check.cjs 与浏览器⑥标签共用）',
+        checks,
+        summary: { total: checks.length, passed, failed: checks.length - passed, ok: passed === checks.length },
+        skipMatrix: matrix,
+        policies: pol,
+        abToggle: {
+          gates: ab.gates, handCountOff: ab.handCountOff, handCountOn: ab.handCountOn,
+          handDiff: abHandDiff,
+          offFinal: ab.off.final, onFinal: ab.on.final
+        },
+        orderSwap: swaps,
+        lastTwo: lt
+      };
+    }
+  };
+
+  /* ------------------------------------------------------------------ */
   /* 共享断言内核（Node assertions.cjs 与浏览器自检共用）                 */
   /* ------------------------------------------------------------------ */
 
@@ -920,6 +1526,143 @@
       }
     });
 
+    // 7) 环向换向 / 弃传 / 跳席：引擎 RingLab 重放 vs tests/compute-expected.cjs 独立预期
+    const re = expected.ringExtras;
+    if (re) {
+      const ringFieldMismatches = (actualRows, expRows, label) => {
+        const mm = [];
+        if (actualRows.length !== expRows.length) mm.push(label + ' 行数 实际=' + actualRows.length + ' 预期=' + expRows.length);
+        actualRows.forEach((r, i) => {
+          const e = expRows[i];
+          if (!e) { mm.push(label + ' 多出 seq=' + r.seq); return; }
+          ['seq', 'op', 'seat', 'handNo', 'cardId', 'ok', 'code', 'skip', 'mode',
+            'boxBefore', 'boxAfter', 'holderBefore', 'holderAfter', 'boxStatusAfter',
+            'public', 'pendingCount'].forEach((f) => {
+            const av = r[f]; const ev = e[f];
+            if (!((av === ev) || (av == null && ev == null))) {
+              mm.push(label + ' seq' + r.seq + '.' + f + ': 实际=' + JSON.stringify(av) + ' 预期=' + JSON.stringify(ev));
+            }
+          });
+          ['S1', 'S2', 'S3'].forEach((s) => {
+            if ((r.private || {})[s] !== (e.private || {})[s]) mm.push(label + ' seq' + r.seq + '.private.' + s);
+          });
+          if (JSON.stringify(r.directionAfter) !== JSON.stringify(e.directionAfter)) {
+            mm.push(label + ' seq' + r.seq + '.directionAfter: 实际=' + JSON.stringify(r.directionAfter) + ' 预期=' + JSON.stringify(e.directionAfter));
+          }
+        });
+        return mm;
+      };
+      const perHandMismatches = (actual, exp, label) => {
+        const mm = [];
+        if (actual.length !== exp.length) mm.push(label + ' 手数 实际=' + actual.length + ' 预期=' + exp.length);
+        actual.forEach((h, i) => {
+          const e = exp[i];
+          if (!e) return;
+          ['handNo', 'passSeq', 'seat', 'cardId', 'outcome', 'round', 'boxRemaining', 'from', 'to', 'skip', 'rerouted', 'originalSentTo']
+            .forEach((f) => { if (h[f] !== e[f]) mm.push(label + ' #' + h.handNo + '.' + f + ': 实际=' + JSON.stringify(h[f]) + ' 预期=' + JSON.stringify(e[f])); });
+          if (JSON.stringify(h.direction) !== JSON.stringify(e.direction)) {
+            mm.push(label + ' #' + h.handNo + '.direction: 实际=' + JSON.stringify(h.direction) + ' 预期=' + JSON.stringify(e.direction));
+          }
+        });
+        return mm;
+      };
+      const finalMismatches = (a, e, label) => {
+        const mm = [];
+        ['box', 'holder', 'status', 'round', 'public', 'pending'].forEach((f) => {
+          if (a[f] !== e[f]) mm.push(label + '.final.' + f + ': 实际=' + JSON.stringify(a[f]) + ' 预期=' + JSON.stringify(e[f]));
+        });
+        ['boxIds', 'privateIds', 'publicIds'].forEach((f) => {
+          if (JSON.stringify(a[f]) !== JSON.stringify(e[f])) mm.push(label + '.final.' + f + ': 实际=' + JSON.stringify(a[f]) + ' 预期=' + JSON.stringify(e[f]));
+        });
+        ['S1', 'S2', 'S3'].forEach((s) => { if (a.private[s] !== e.private[s]) mm.push(label + '.final.private.' + s); });
+        return mm;
+      };
+
+      // 7.1 跳席 × 环向矩阵逐格一致
+      const matrix = RingLab.skipMatrix();
+      const matrixMm = [];
+      if (matrix.length !== re.skipMatrix.length) matrixMm.push('矩阵行数 ' + matrix.length + ' vs ' + re.skipMatrix.length);
+      matrix.forEach((r, i) => {
+        const e = re.skipMatrix[i];
+        if (!e) return;
+        ['ring', 'seat', 'skip', 'steps', 'recipient', 'skipped'].forEach((f) => {
+          if (r[f] !== e[f]) matrixMm.push('matrix[' + i + '.' + f + '] 实际=' + JSON.stringify(r[f]) + ' 预期=' + JSON.stringify(e[f]));
+        });
+        if (JSON.stringify(r.order) !== JSON.stringify(e.order)) matrixMm.push('matrix[' + i + '].order');
+      });
+      add('[ring-extras] 跳席重算矩阵 12 格与独立计算逐格一致（2 环序×3 席×2 跳席）',
+        matrixMm.length === 0, matrixMm.slice(0, 6).join(' | ') || matrix.map((r) => r.ring + ' ' + r.seat + ' skip' + r.skip + '→' + r.recipient).join('；'));
+
+      // 7.2 两种换向策略剧本：台账逐行 + 每手流向 + 终点身份分区
+      [['ringReverse', 'immediate'], ['ringReverseHold', 'deferred']].forEach(([key, mode]) => {
+        const scn = scenarios[key];
+        const expRun = re.scenarios[key];
+        if (!scn || !expRun) return;
+        const run = RingLab.runPlaybook(input, key, scn.actions, { ringExtras: true, reverseMode: mode });
+        const mm = [].concat(
+          ringFieldMismatches(run.ledger, expRun.ledger, '[' + key + ']'),
+          perHandMismatches(run.perHand, expRun.perHand, '[' + key + ']'),
+          finalMismatches(run.final, expRun.final, '[' + key + ']')
+        );
+        add('[' + key + '] 环传新能力重放与独立预期逐行/逐手/终点一致（' + run.ledger.length + ' 行台账、' + run.perHand.length + ' 手）',
+          mm.length === 0 && run.ok && run.failedActions.length === 0,
+          mm.slice(0, 8).join(' | ') || ('盒余 ' + run.perHand.map((h) => h.boxRemaining).join(',') + '；终点 ' + JSON.stringify(run.final.privateIds) + ' 公共 ' + JSON.stringify(run.final.publicIds)));
+        add('[' + key + '] 每动作守恒 + 行动权追溯全部成立',
+          run.everyStepConserved && run.conservation.ok && run.actionRightsTrace.every((t) => t.actorHeldRights),
+          'conservation=' + run.conservation.ok + ' rights=' + run.actionRightsTrace.every((t) => t.actorHeldRights));
+      });
+
+      // 7.3 A/B 关闭侧（旧环序 26 动作）与关闸探针
+      const lab = input.ringExtrasLab || {};
+      const offActions = (lab.ab && lab.ab.offActions) || [];
+      const offRun = RingLab.runPlaybook(input, 'ringReverse', offActions, { ringExtras: false, reverseMode: 'immediate' });
+      const offExp = re.ab.off;
+      const offMm = [].concat(
+        ringFieldMismatches(offRun.ledger, offExp.ledger, '[ab-off]'),
+        perHandMismatches(offRun.perHand, offExp.perHand, '[ab-off]'),
+        finalMismatches(offRun.final, offExp.final, '[ab-off]')
+      );
+      add('[ring-extras-ab] 关闭新能力的旧环序 26 行动作与独立预期一致（9 手盒余 8..0、3/3/3、公共 0）',
+        offMm.length === 0 && offRun.failedActions.length === 0,
+        offMm.slice(0, 8).join(' | ') || JSON.stringify(offRun.final.privateIds));
+      const ab = RingLab.abToggle(input);
+      const gateMm = [];
+      ab.gates.forEach((g, i) => {
+        const e = re.ab.gates[i];
+        if (!e || g.op !== e.op || g.ok !== e.ok || g.code !== e.code || g.stateUnchanged !== e.stateUnchanged) {
+          gateMm.push('gate' + i + ' 实际=' + JSON.stringify(g) + ' 预期=' + JSON.stringify(e));
+        }
+      });
+      add('[ring-extras-ab] 三个关闸探针与独立推导一致：新动作均 RING_EXTRAS_DISABLED 且状态不变',
+        gateMm.length === 0 && ab.gates.every((g) => !g.ok && g.code === RING_EXTRAS_DISABLED_CODE && g.stateUnchanged),
+        gateMm.join(' | ') || JSON.stringify(ab.gates));
+
+      // 7.4 顺序交换成对剧本
+      const swaps = RingLab.orderSwap(input);
+      swaps.forEach((s, i) => {
+        const e = re.orderSwap[i];
+        if (!e) return;
+        const mm = [].concat(
+          ringFieldMismatches(s.a.ledger, e.a.ledger, 'swap' + i + '-A'),
+          perHandMismatches(s.a.perHand, e.a.perHand, 'swap' + i + '-A'),
+          finalMismatches(s.a.final, e.a.final, 'swap' + i + '-A'),
+          ringFieldMismatches(s.b.ledger, e.b.ledger, 'swap' + i + '-B'),
+          perHandMismatches(s.b.perHand, e.b.perHand, 'swap' + i + '-B'),
+          finalMismatches(s.b.final, e.b.final, 'swap' + i + '-B')
+        );
+        add('[order-swap] ' + s.name + '：引擎成对重放与独立预期一致且终点/盒余/权追溯闭合',
+          s.ok && mm.length === 0, mm.slice(0, 8).join(' | ') ||
+          ('A=' + JSON.stringify(s.a.final.privateIds) + ' B=' + JSON.stringify(s.b.final.privateIds) + ' box=' + s.a.final.box));
+      });
+
+      // 7.5 RingLab 15 项验收报告整体通过（浏览器⑥标签与 tests/ring-extras-check.cjs 共用同一内核）
+      const report = RingLab.buildReport(input);
+      add('[ring-extras-report] RingLab.buildReport 15 项验收全部 ok（换向两策略/A-B/顺序交换/最后两席守恒）',
+        report.summary.ok && report.summary.total === 15,
+        report.checks.filter((c) => !c.ok).map((c) => c.id + ':' + c.detail.slice(0, 120)).join(' | ') ||
+        report.checks.map((c) => c.id).join(', '));
+    }
+
     const failed = checks.filter((c) => !c.ok);
     return { ok: failed.length === 0, checks, passed: checks.length - failed.length, failedCount: failed.length };
   }
@@ -950,8 +1693,10 @@
   }
 
   return {
-    VERSION, SEAT_ORDER, nextSeat, createGame, dispatch, replay, partition,
-    viewFor, traceScript, shuffleDeterministic, mulberry32, Lab, verifyAll,
-    WITHDRAW_REJECT_CODE
+    VERSION, SEAT_ORDER, nextSeat, ringStep, recipientFor, reverseRingOrder, ringLabel,
+    createGame, dispatch, replay, partition,
+    viewFor, publicFlow, pileProvenance, traceScript, shuffleDeterministic, mulberry32,
+    Lab, RingLab, verifyAll,
+    WITHDRAW_REJECT_CODE, RING_EXTRAS_DISABLED_CODE
   };
 });

@@ -24,6 +24,9 @@
     const s = (App.input.seats || []).find((x) => x.id === id);
     return s ? s.name : id;
   };
+  const SEAT_SHORT = { S1: '席1', S2: '席2', S3: '席3' };
+  const seatShort = (id) => SEAT_SHORT[id] || id || '—';
+  const ringShort = (order) => (order || []).map(seatShort).join('→');
   let toastTimer = null;
   function toast(msg, kind) {
     const t = $('#toast');
@@ -57,8 +60,14 @@
     switch (ev.type) {
       case 'card-selected': return `${ev.seat} 选取 ${ev.cardId}，盒内余 ${ev.remaining} 张（暂存待传递）`;
       case 'select-cancelled': return `取消 ${ev.seat} 的暂存选取 ${ev.cardId}，牌已放回`;
-      case 'pack-passed': return `第 ${ev.handNo} 手：${ev.seat} 取走 ${ev.cardId}，余 ${ev.remaining} 张密封传至 ${ev.to}`;
-      case 'pack-opened': return `${ev.seat} 开包，查看余牌 ${ev.count} 张`;
+      case 'pack-passed': return `第 ${ev.handNo} 手：${ev.seat} 取走 ${ev.cardId}，余 ${ev.remaining} 张密封传至 ${ev.to}${ev.skip ? '（跳过 ' + ev.skip + ' 席）' : ''}`;
+      case 'discard-pass': return `第 ${ev.handNo} 手：${ev.seat} 弃传 ${ev.cardId} 入公共弃牌堆（公开计数 ${ev.publicCount}），余 ${ev.remaining} 张密封传至 ${ev.to}${ev.skip ? '（跳过 ' + ev.skip + ' 席）' : ''}`;
+      case 'direction-reversed': return `轮次换向（${ev.mode === 'deferred' ? 'deferred 边界立即生效' : 'immediate 即时重排'}）：环序转为 ${ringShort(ev.direction)}${ev.rerouted && ev.rerouted.length ? '；在途包改派：' + ev.rerouted.map((r) => '第' + r.handNo + '手 ' + r.oldTo + '→' + r.newTo).join('，') : '；当前无在途密封包'}`;
+      case 'direction-reverse-staged': return `轮次换向登记（deferred）：保留原环 ${ringShort(ev.effective)}，待 ${ev.holder} 开包交接后提交 ${ringShort(ev.staged)}`;
+      case 'direction-reversed-committed': return `开包交接完成，deferred 新环序自此生效：${ringShort(ev.direction)}（${ev.seat} 开包）`;
+      case 'pack-rerouted': return `在途匿名牌包改派：第 ${ev.handNo} 手 ${ev.cardId} 由 ${ev.oldTo} 重算至 ${ev.to}（新环 ${ringShort(ev.direction)}）`;
+      case 'round-begun': return `开启新一轮：第 ${ev.round} 轮（牌张不移动，仅轮次标记 +1）`;
+      case 'pack-opened': return `${ev.seat} 开包，查看余牌 ${ev.count} 张${ev.ringCommitted ? '；换向环序已提交为 ' + ringShort(ev.ringCommitted) : ''}`;
       case 'private-viewed': return `${ev.seat} 查看私牌清单（${ev.count} 张）`;
       case 'withdraw-ok': return `撤牌成功：第 ${ev.handNo} 手 ${ev.cardId} 原样复原，盒内 ${ev.boxCount} 张，牌盒回到 ${ev.seat}`;
       case 'hand-locked': return `第 ${ev.handNo} 手锁定（${ev.seat} · ${ev.cardId}），不可再撤`;
@@ -103,12 +112,24 @@
       ${p.ok ? '' : `<pre class="actual-out" style="max-height:120px">${esc(JSON.stringify({ duplicates: p.duplicates, missing: p.missing, extra: p.extra }, null, 2))}</pre>`}`;
   }
 
+  function ringCellHTML(r) {
+    const order = r.directionAfter || r.direction || ['S1', 'S2', 'S3'];
+    let txt = ringShort(order);
+    if (r.op === 'pass' || r.op === 'discardPass') {
+      txt += ' → ' + seatShort(r.holderAfter);
+      if (r.skip) txt += ' <b class="ring-skip">跳' + r.skip + '</b>';
+    }
+    if (r.mode) txt += ` <span class="ring-mode-tag">${r.mode === 'immediate' ? '即时' : '延后'}</span>`;
+    return `<span class="ring-cell">${txt}</span>`;
+  }
+
   function ledgerTableHTML(rows, expectedRows, opts) {
     opts = opts || {};
     const expMap = new Map((expectedRows || []).map((r) => [r.seq, r]));
+    const ringHead = opts.ringColumn ? '<th>环序 / 收件</th>' : '';
     const head = `<tr>
       <th class="num">步</th><th>动作</th><th>席位</th><th class="num">手</th><th>牌张</th>
-      <th class="num">盒前</th><th class="num">盒后</th><th>持盒后</th>
+      <th class="num">盒前</th><th class="num">盒后</th><th>持盒后</th>${ringHead}
       <th class="num">私S1</th><th class="num">私S2</th><th class="num">私S3</th>
       <th>判定</th>${expectedRows ? '<th>预期匹配</th>' : ''}
     </tr>`;
@@ -117,6 +138,8 @@
       let rowCls = '';
       if (r.code === DB.WITHDRAW_REJECT_CODE) rowCls = 'row-reject';
       else if (r.op === 'withdraw' && r.ok) rowCls = 'row-withdraw';
+      else if (r.op === 'discardPass' && r.ok) rowCls = 'row-discard';
+      else if (r.op === 'reverseDirection' && r.ok) rowCls = 'row-reverse';
       else if (!r.ok) rowCls = 'row-bad';
       const match = expectedRows ? (e ? (e.boxAfter === r.boxAfter && e.private.S1 === r.private.S1 && e.private.S2 === r.private.S2 && e.private.S3 === r.private.S3 && !!e.ok === r.ok)
         ? '<span class="match-yes">✓</span>' : '<span class="match-no">✗</span>' : '<span class="muted">—</span>') : '';
@@ -129,12 +152,13 @@
         <td class="num">${r.boxBefore}</td>
         <td class="num"><strong>${r.boxAfter}</strong></td>
         <td>${esc(r.holderAfter || '—')} · ${r.boxStatusAfter === 'open' ? '开' : '密封'}</td>
+        ${opts.ringColumn ? `<td>${ringCellHTML(r)}</td>` : ''}
         <td class="num">${r.private.S1}</td><td class="num">${r.private.S2}</td><td class="num">${r.private.S3}</td>
         <td>${r.ok ? '<span class="pill ok">ok</span>' : `<span class="pill bad" title="${esc(r.code || '')}">${esc(r.code || 'fail')}</span>`}</td>
         ${expectedRows ? `<td>${match}</td>` : ''}
       </tr>`;
     }).join('');
-    return `<div class="table-wrap" style="${opts.maxHeight ? 'max-height:' + opts.maxHeight : ''}"><table class="data"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+    return `<div class="table-wrap" style="${opts.maxHeight ? 'max-height:' + opts.maxHeight : ''}"><table class="data ledger-ring"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
   }
 
   function seatPanelHTML(state, view, sid, extraBtn) {
@@ -167,13 +191,42 @@
     </div>`;
   }
 
-  function directionStripHTML() {
-    return `<div class="dir-strip">
-      <span class="dir-node" style="color:var(--s1)">席1</span><span class="dir-arrow">→</span>
-      <span class="dir-node" style="color:var(--s2)">席2</span><span class="dir-arrow">→</span>
-      <span class="dir-node" style="color:var(--s3)">席3</span><span class="dir-arrow">→</span>
-      <span class="dir-node" style="color:var(--gold)">席1（环回）</span>
+  function directionStripHTML(state) {
+    const order = (state && state.direction) || ['S1', 'S2', 'S3'];
+    const nodes = order.map((sid, i) =>
+      `<span class="dir-node" style="color:var(--${sid.toLowerCase()})">${seatShort(sid)}</span>` +
+      (i < order.length - 1 ? '<span class="dir-arrow">→</span>' : '')).join('');
+    const extrasOff = state && state.options && state.options.ringExtras === false;
+    const mode = state && state.options ? state.options.reverseMode : 'immediate';
+    const modePill = extrasOff
+      ? '<span class="pill dim">新能力关 · 固定原环</span>'
+      : `<span class="pill ${mode === 'deferred' ? 'warn' : 'info'}">换向策略：${mode === 'deferred' ? 'B 保留原轮次至交接' : 'A 即时重排在途包'}</span>`;
+    const staged = state && state.stagedRing ? `<span class="pill warn">待交接提交：${ringShort(state.stagedRing)}</span>` : '';
+    return `<div class="dir-strip ring-live">
+      ${nodes}<span class="dir-arrow">→</span>
+      <span class="dir-node" style="color:var(--gold)">${seatShort(order[0])}（环回）</span>
+      ${modePill}${staged}
     </div>`;
+  }
+
+  /** 匿名牌堆来源链（裁判视图给身份；席位视图只给路线与计数，不揭露未选手牌身份）。 */
+  function provenanceChainHTML(state, viewer) {
+    const prov = DB.pileProvenance(state, viewer);
+    const rows = prov.chain.map((c) => `<tr class="${c.rerouted ? 'row-reverse' : ''} ${c.outcome === 'discarded' ? 'row-discard' : ''}">
+      <td class="num">#${c.handNo}</td>
+      <td>${c.seat ? `<span class="pill ${c.seat.toLowerCase()}">${c.seat}</span>` : '—'}</td>
+      <td class="mono">${c.cardId ? esc(c.cardId) : '<span class="muted">身份保密</span>'}</td>
+      <td>${c.outcome === 'discarded' ? '<span class="pill bad">弃传·公共堆</span>' : '<span class="pill ok">入私牌</span>'}${c.withdrawn ? ' <span class="pill dim">已撤回</span>' : ''}</td>
+      <td class="mono">${c.route.from}→${c.route.to}${c.skip ? ` <b class="ring-skip">跳${c.skip}</b>` : ''}</td>
+      <td class="mono small">${ringShort(c.direction)}</td>
+      <td>${c.rerouted ? `<span class="pill warn">改派 ${c.originalSentTo}→${c.route.to}</span>` : '<span class="muted">—</span>'}</td>
+    </tr>`).join('');
+    const rev = prov.ring.reversals.map((r) => `<div class="log-line warn"><span class="log-seq">#${r.seq}</span><span class="log-tag">换向·${r.mode === 'deferred' ? '延后' : '即时'}</span><span class="log-msg">${ringShort(r.fromOrder)} → ${ringShort(r.toOrder)}（边界=${r.atBoundary}，持盒 ${r.holderBefore}${r.committedAt ? '，seq' + r.committedAt + ' 提交' : '，待开包提交'}）${r.rerouted.length ? '；改派 ' + r.rerouted.map((x) => '#' + x.handNo + ' ' + x.oldTo + '→' + x.newTo).join('，') : ''}</span></div>`).join('');
+    return `<div class="table-wrap" style="max-height:300px"><table class="data"><thead><tr>
+        <th class="num">手</th><th>送牌席</th><th>牌张身份</th><th>结局</th><th>流向</th><th>当时环序</th><th>换向审计</th>
+      </tr></thead><tbody>${rows || '<tr><td colspan="7" class="muted">尚无手记录</td></tr>'}</tbody></table></div>
+      <div class="small muted" style="margin:6px 0 4px">当前匿名牌堆：${prov.pile.count} 张 · 持盒 ${prov.pile.holder} · ${prov.pile.status === 'open' ? '已开包' : '密封'} · 生效环 ${prov.ring.label}${prov.ring.staged ? ' · 待提交 ' + ringShort(prov.ring.staged) : ''}</div>
+      ${rev ? `<div class="log-box" style="max-height:150px">${rev}</div>` : ''}`;
   }
 
   /* ================================================================== */
@@ -185,20 +238,58 @@
     replay: { actions: [], index: 0, timer: null, playing: false },
     withdrawSeat: 'S1',
     feedback: null,
+    extrasEnabled: true,
+    reverseMode: 'immediate',
+    skip: 0,
+    scenarioOptions: [
+      ['canonical', '主参考局 · K 卡 12 张（旧环序）'],
+      ['practiceThree', '练习局 · T 卡 9 张（26 动作）'],
+      ['ringReverse', '环传盒 · R 卡 9 张：换向A即时 + 跳席 + 弃传 + 再启轮'],
+      ['ringReverseHold', '环传盒 · R 卡 9 张：换向B保留原轮次至交接']
+    ],
     init() {
       if (this.state) return;
       this.stopPlay();
-      this.state = DB.createGame(specFor(this.key));
-      this.replay = { actions: specFor(this.key).actions.slice(), index: 0, timer: null, playing: false };
+      const spec = specFor(this.key);
+      this.state = DB.createGame(spec);
+      this.replay = { actions: spec.actions.slice(), index: 0, timer: null, playing: false };
       this.feedback = null;
       this.withdrawSeat = 'S1';
+      this.syncRingOptions(spec);
+    },
+    syncRingOptions(spec) {
+      this.extrasEnabled = !spec || spec.ringExtras !== false;
+      this.reverseMode = (spec && spec.reverseMode) || 'immediate';
+      this.skip = 0;
+    },
+    setScenario(key) {
+      if (!App.input.scenarios[key]) return;
+      this.key = key;
+      this.stopPlay();
+      const spec = specFor(key);
+      this.state = DB.createGame(spec);
+      this.replay = { actions: spec.actions.slice(), index: 0, timer: null, playing: false };
+      this.feedback = null;
+      this.syncRingOptions(spec);
+      persistSave();
+      renderTable();
+      toast('已载入剧本：' + (App.input.scenarios[key].title || key), 'ok');
+    },
+    applyExtrasToggle(on) {
+      this.extrasEnabled = !!on;
+      if (this.state) this.state.options.ringExtras = this.extrasEnabled;
+      if (!this.extrasEnabled) this.skip = 0;
+      renderTable();
+      toast(this.extrasEnabled ? '新能力已启用：换向 / 弃传 / 跳席可用' : '新能力已关闭：换向、弃传、跳席将被规则拒绝（旧环序行为不变）',
+        this.extrasEnabled ? 'ok' : 'warn');
     },
     reset() {
       this.stopPlay();
-      this.state = DB.createGame(specFor(this.key));
-      this.replay = { actions: specFor(this.key).actions.slice(), index: 0, timer: null, playing: false };
+      const spec = specFor(this.key);
+      this.state = DB.createGame(spec);
+      this.replay = { actions: spec.actions.slice(), index: 0, timer: null, playing: false };
       this.feedback = null;
-      this.withdrawSeat = 'S1';
+      this.syncRingOptions(spec);
       persistSave();
     },
     afterMutation(msg, kind) {
@@ -245,9 +336,36 @@
     act(act, el) {
       const s = this.state;
       switch (act) {
-        case 't-reset': this.reset(); renderTable(); toast('已重置为 12 张参考开局'); return;
+        case 't-reset': this.reset(); renderTable(); toast('已重置为当前参考开局（' + s.universe.length + ' 张）'); return;
         case 't-step': this.stepScript(); return;
         case 't-play': this.togglePlay(); return;
+        case 't-reverse': {
+          if (!this.extrasEnabled) { toast('新能力处于关闭状态，请先勾选「启用换向/弃传/跳席」', 'bad'); return; }
+          const r = DB.dispatch(s, { op: 'reverseDirection', mode: this.reverseMode });
+          if (!r.ok) { this.afterMutation('换向被拒：' + (r.message || r.code), 'bad'); return; }
+          const rerouteMsg = r.rerouted && r.rerouted.length
+            ? '；在途包改派：' + r.rerouted.map((x) => '第' + x.handNo + '手 ' + x.oldTo + '→' + x.newTo).join('，')
+            : (r.awaitingOpen ? '；当前在途包保留原环，待开包交接' : '；无在途密封包，新环作用于下一手');
+          this.afterMutation('轮次换向（' + this.reverseMode + '）：' + DB.ringLabel(r.direction || s.direction) + rerouteMsg, 'ok');
+          return;
+        }
+        case 't-discard': {
+          if (!this.extrasEnabled) { toast('弃传需要先启用新能力', 'bad'); return; }
+          if (!s.pending) { toast('请先点选一张牌，再「弃传」到公共弃牌堆', 'warn'); return; }
+          const seat = s.pending.seat;
+          const card = s.pending.cardId;
+          const r = DB.dispatch(s, { op: 'discardPass', seat, skip: this.skip });
+          if (!r.ok) { toast('弃传失败：' + (r.message || r.code), 'bad'); return; }
+          this.afterMutation('第 ' + r.handNo + ' 手：' + seatName(seat) + ' 弃传 ' + cardName(s, card) +
+            '（' + card + '）入公共弃牌堆，余 ' + r.remaining + ' 张密封传至 ' + seatName(r.sentTo), 'ok');
+          return;
+        }
+        case 't-begin-round': {
+          const r = DB.dispatch(s, { op: 'beginRound', seat: s.box.holder });
+          if (!r.ok) { toast('开启新一轮失败：' + (r.message || r.code), 'bad'); return; }
+          this.afterMutation('已开启第 ' + r.round + ' 轮（牌张不移动；可继续选牌传递并核对公共弃牌堆）', 'ok');
+          return;
+        }
         case 'view-private': {
           const seat = el.dataset.seat;
           const r = DB.dispatch(s, { op: 'viewPrivate', seat });
@@ -264,10 +382,13 @@
           if (!s.pending) { toast('请先点选一张牌，再传递余牌', 'warn'); return; }
           const seat = s.pending.seat;
           const card = s.pending.cardId;
-          const r = DB.dispatch(s, { op: 'pass', seat });
-          if (!r.ok) { toast('传递失败：' + r.message, 'bad'); return; }
+          const r = DB.dispatch(s, { op: 'pass', seat, skip: this.skip });
+          if (!r.ok) {
+            if (r.code === DB.RING_EXTRAS_DISABLED_CODE) { this.skip = 0; renderTable(); }
+            toast('传递失败：' + (r.message || r.code), 'bad'); return;
+          }
           this.afterMutation('第 ' + r.handNo + ' 手：' + seatName(seat) + ' 取走 ' + cardName(s, card) +
-            '，余 ' + r.remaining + ' 张密封传至 ' + seatName(r.sentTo), 'ok');
+            '，余 ' + r.remaining + ' 张密封传至 ' + seatName(r.sentTo) + (r.skip ? '（跳过 ' + r.skip + ' 席，按新环重算）' : ''), 'ok');
           return;
         }
         case 't-open': {
@@ -310,12 +431,26 @@
     }
   };
 
+  function tableExpectedRows() {
+    if (!App.builtin || !App.expected) return null;
+    if (Table.key === 'ringReverse' || Table.key === 'ringReverseHold') {
+      return (App.expected.ringExtras && App.expected.ringExtras.scenarios[Table.key] &&
+        App.expected.ringExtras.scenarios[Table.key].ledger) || null;
+    }
+    return (App.expected.scenarios[Table.key] && App.expected.scenarios[Table.key].ledger) || null;
+  }
+
   function renderTable() {
     Table.init();
     const root = $('#tab-table');
     const s = Table.state;
     const view = DB.viewFor(s, App.view === 'REFEREE' ? null : App.view);
     const r = Table.replay;
+    const headerRing = $('#header-ring-label');
+    if (headerRing) headerRing.textContent = DB.ringLabel(s.direction);
+    const expRows = tableExpectedRows();
+    const ringOn = Table.extrasEnabled;
+    const scnDef = App.input.scenarios[Table.key] || {};
 
     const hint = (() => {
       if (Table.feedback) return Table.feedback;
@@ -365,6 +500,29 @@
     const withdrawOptions = App.input.seats.map((st) =>
       `<option value="${st.id}" ${Table.withdrawSeat === st.id ? 'selected' : ''}>${st.name} 撤回自己刚送出的牌包</option>`).join('');
 
+    const nextActorSeat = s.pending ? s.pending.seat : s.box.holder;
+    const nextRecipient = DB.recipientFor(s.direction, nextActorSeat, Table.skip);
+    const ringOptionsBar = `
+      <div class="ring-options">
+        <label class="switch-label" title="关闭后换向/弃传/跳席动作返回 RING_EXTRAS_DISABLED，旧环序剧本行为不变">
+          <input type="checkbox" data-change="t-extras" ${ringOn ? 'checked' : ''}>
+          <span>新能力：轮次换向 / 弃传 / 跳席</span>
+        </label>
+        <label class="ring-field">换向语义
+          <select class="ui-select" data-change="t-reverse-mode" ${ringOn ? '' : 'disabled'}>
+            <option value="immediate" ${Table.reverseMode === 'immediate' ? 'selected' : ''}>A 即时重排在途包</option>
+            <option value="deferred" ${Table.reverseMode === 'deferred' ? 'selected' : ''}>B 保留原轮次至交接</option>
+          </select>
+        </label>
+        <label class="ring-field">下一次传递
+          <select class="ui-select" data-change="t-skip" ${ringOn ? '' : 'disabled'}>
+            <option value="0" ${Table.skip === 0 ? 'selected' : ''}>正常传下家（skip=0）</option>
+            <option value="1" ${Table.skip === 1 ? 'selected' : ''}>跳过紧邻下家（skip=1）</option>
+          </select>
+        </label>
+        <span class="small muted">当前环：<code>${esc(DB.ringLabel(s.direction))}</code>${Table.skip && ringOn ? `；${seatShort(nextActorSeat)} 跳 ${Table.skip} 席 → ${seatShort(nextRecipient)}` : ''}</span>
+      </div>`;
+
     root.innerHTML = `
       <div class="grid-2">
         <div>
@@ -374,8 +532,12 @@
               <span class="small muted" id="t-progress">剧本进度 ${r.index}/${r.actions.length || '—'}</span>
             </h3>
             <div class="toolbar" style="margin-bottom:12px">
-              <button type="button" class="btn btn-sm btn-ghost" data-act="t-reset">↺ 参考开局（12 张）</button>
-              <button type="button" class="btn btn-sm btn-dark" data-act="t-step">▶ 单步重放参考剧本</button>
+              <label class="small muted" for="t-scenario-select">演示剧本</label>
+              <select id="t-scenario-select" class="ui-select" data-change="t-scenario" aria-label="选择演示剧本">
+                ${Table.scenarioOptions.map(([k, label]) => `<option value="${k}" ${k === Table.key ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+              </select>
+              <button type="button" class="btn btn-sm btn-ghost" data-act="t-reset">↺ 重置当前开局（${s.universe.length} 张）</button>
+              <button type="button" class="btn btn-sm btn-dark" data-act="t-step">▶ 单步重放剧本</button>
               <button type="button" class="btn btn-sm" data-act="t-play">${r.playing ? '⏸ 暂停自动播放' : '⏩ 自动播放'}</button>
             </div>
             <div class="board" data-context="table">
@@ -383,7 +545,7 @@
               <div class="board-center">
                 ${center}
                 ${pendingStrip}
-                ${directionStripHTML()}
+                ${directionStripHTML(s)}
               </div>
               ${seatPanelHTML(s, view, 'S2', App.view === 'REFEREE' || App.view === 'S2')}
               ${seatPanelHTML(s, view, 'S3', App.view === 'REFEREE' || App.view === 'S3')}
@@ -391,11 +553,15 @@
           </div>
 
           <div class="panel-card">
-            <h3>本手操作 <span class="tag">强制顺序：先点选一张 → 再传递余牌</span></h3>
+            <h3>本手操作 <span class="tag">强制顺序：先点选一张 → 再传递 / 弃传</span></h3>
+            ${ringOptionsBar}
             <div class="toolbar">
               <button type="button" class="btn btn-sm btn-ghost" data-act="t-cancel" ${s.pending ? '' : 'disabled'}>取消选取（放回）</button>
-              <button type="button" class="btn btn-sm btn-dark" data-act="t-pass" ${s.pending ? '' : 'disabled'}>② 传递余牌 → 下家</button>
-              <button type="button" class="btn btn-sm" data-act="t-open" ${s.box.status === 'sealed' ? '' : 'disabled'}>开包（当前持盒席）</button>
+              <button type="button" class="btn btn-sm btn-dark" data-act="t-pass" ${s.pending ? '' : 'disabled'}>② 传递余牌 → ${seatShort(nextRecipient)}${Table.skip ? '（跳' + Table.skip + '）' : ''}</button>
+              <button type="button" class="btn btn-sm btn-discard" data-act="t-discard" ${s.pending && ringOn ? '' : 'disabled'}>🗑 弃传本手（入公共弃牌堆）</button>
+              <button type="button" class="btn btn-sm btn-reverse" data-act="t-reverse" ${ringOn ? '' : 'disabled'}>⇄ 轮次换向（${Table.reverseMode === 'immediate' ? 'A 即时重排' : 'B 保留原轮'}）</button>
+              <button type="button" class="btn btn-sm" data-act="t-begin-round">🔄 开启新一轮</button>
+              <button type="button" class="btn btn-sm" data-act="t-open" ${s.box.status === 'sealed' ? '' : 'disabled'}>开包（当前持盒席 ${seatShort(s.box.holder)}）</button>
               <select class="ui-select" data-change="t-withdraw-seat" aria-label="撤牌席位">${withdrawOptions}</select>
               <button type="button" class="btn-withdraw btn-sm" data-act="t-withdraw">↩ 撤牌（撤回该席刚送出的牌包）</button>
               <button type="button" class="btn btn-sm btn-lock" data-act="t-lock">🔒 锁定最近一手</button>
@@ -407,20 +573,26 @@
           </div>
 
           <div class="panel-card">
-            <h3>每手剩余牌数 <span class="tag">每次选取/传递/撤牌后实时追加，可直接看到这次输入的后果</span></h3>
-            ${ledgerTableHTML(s.ledger, App.builtin ? (App.expected.scenarios.canonical.ledger) : null, { maxHeight: '320px' })}
+            <h3>每手剩余牌数 <span class="tag">环序列随换向/跳席实时重算；「盒后」固定为第 7 列，可逐手复查实际结果</span></h3>
+            ${ledgerTableHTML(s.ledger, expRows, { maxHeight: '320px', ringColumn: true })}
+          </div>
+
+          <div class="panel-card">
+            <h3>匿名牌堆来源链 · 换向后仍可核对来源 <span class="tag">手记录 + 逐段流向 + 换向改派审计；席位视图自动遮蔽牌张身份</span></h3>
+            ${provenanceChainHTML(s, App.view === 'REFEREE' ? null : App.view)}
           </div>
         </div>
 
         <div>
           <div class="panel-card"><h3>牌张守恒核对</h3><div id="t-conservation">${conservationHTML(s)}</div></div>
           <div class="panel-card">
-            <h3>桌面公开区 <span class="tag">只显示数量，不显示身份</span></h3>
+            <h3>桌面公开弃牌堆 <span class="tag">任何席位视图只见数量；裁判视图可见身份</span></h3>
             <div class="exchange-zone">
               <div style="font-size:30px;font-weight:900;font-family:var(--mono);color:var(--gold-bright)">${s.publicZone.cards.length}</div>
-              <div class="small muted">公开区张数（与三席私有清单分别记账、分别吻合）</div>
+              <div class="small muted">公共弃牌堆张数（弃传的牌不进私牌，单独分区记账）</div>
+              ${view.publicCards && view.publicCards.length ? `<div class="private-row" style="justify-content:center;margin-top:10px">${view.publicCards.map((id) => cardHTML(s, id, { size: 'tiny' })).join('')}</div>` : ''}
             </div>
-            <div class="small muted" style="margin-top:8px">传牌边界上的盒内剩余张数同样对全桌公开（见左侧台账「盒后」列）；牌张身份仅在开包后对持盒席公开。</div>
+            <div class="small muted" style="margin-top:8px">传牌边界上的盒内剩余张数同样对全桌公开（见左侧台账「盒后」列）；逐手公开流向只给路线与结局，不揭露未选手牌身份。</div>
           </div>
           <div class="panel-card">
             <h3>事件与判定日志</h3>
@@ -994,6 +1166,8 @@
       ['withdrawBeforeOpen', '撤牌A · 开包前'],
       ['withdrawAfterView', '撤牌B · 查看私牌后'],
       ['practiceThree', '练习局 9 张'],
+      ['ringReverse', '环传A · 即时换向'],
+      ['ringReverseHold', '环传B · 延后换向'],
       ['concurrentLastTwo', '并发实验']
     ].map(([k, label]) => `<button type="button" class="btn btn-sm ${k === key ? '' : 'btn-ghost'}" data-act="l-key" data-key="${k}">${label}</button>`).join('');
 
@@ -1019,12 +1193,18 @@
           <div class="small muted">分支终点守恒：${DB.partition(g).ok ? '✓' : '✗'}；盒 ${g.box.cards.length}；私牌 S1=${g.hands.S1.length} S2=${g.hands.S2.length} S3=${g.hands.S3.length}</div>`;
       });
     } else {
+      const isRing = key === 'ringReverse' || key === 'ringReverseHold';
       const sc = App.input.scenarios[key];
       const rep = DB.replay(specFor(key), sc.actions);
-      const expRows = App.builtin ? App.expected.scenarios[key].ledger : null;
-      body = ledgerTableHTML(rep.state.ledger, expRows, { maxHeight: '520px' });
+      const expRows = App.builtin
+        ? (isRing
+          ? ((App.expected.ringExtras && App.expected.ringExtras.scenarios[key] && App.expected.ringExtras.scenarios[key].ledger) || null)
+          : (App.expected.scenarios[key] && App.expected.scenarios[key].ledger) || null)
+        : null;
+      body = ledgerTableHTML(rep.state.ledger, expRows, { maxHeight: '520px', ringColumn: isRing });
       const p = DB.partition(rep.state);
       body += `<div style="margin-top:10px">${conservationHTML(rep.state)}</div>`;
+      if (isRing) body += `<div class="small muted" style="margin-top:6px">环传台账含「环序 / 收件」列：换向行与弃传行高亮；逐行与独立计算器（tests/compute-expected.cjs → expected.ringExtras）对账，verifyAll 第 7 段共 10 条检查覆盖。</div>`;
     }
 
     const checksHTML = Ledger.checks ? `
@@ -1066,6 +1246,207 @@
     toast(Ledger.checks.ok ? '浏览器断言全部通过：' + Ledger.checks.passed + ' 项' : '存在失败断言：' + Ledger.checks.failedCount, Ledger.checks.ok ? 'ok' : 'bad');
   }
 
+  /* ================================================================== */
+  /* ⑥ 换向·弃传实验室（RingLab 报告 + 信息边界流向/来源）                 */
+  /* ================================================================== */
+  const Ring = {
+    render() { renderRing(); }
+  };
+
+  function ringChecksHTML(report) {
+    return `<div class="check-list ring-checks">${report.checks.map((c, i) => `<div class="check-item ${c.ok ? 'pass' : 'fail'}">
+      <span class="ck">${c.ok ? 'PASS' : 'FAIL'}</span>
+      <span><strong>${i + 1}. ${esc(c.name)}</strong>${c.detail ? `<span class="cd">${esc(c.detail)}</span>` : ''}</span>
+    </div>`).join('')}</div>`;
+  }
+
+  function ringABHTML(ab) {
+    const rows = ab.handCountOff.map((o, i) => {
+      const on = ab.handCountOn[i] || {};
+      const d = ab.handDiff[i] || {};
+      return `<tr>
+        <td class="num"><strong>#${o.handNo}</strong></td>
+        <td><span class="pill ${o.seat.toLowerCase()}">${o.seat}</span> → <span class="pill ${String(o.to).toLowerCase()}">${o.to}</span>
+          <span class="small">${o.outcome === 'discarded' ? '弃' : '留'}</span></td>
+        <td class="num">${o.boxRemaining}</td>
+        <td><span class="pill ${on.seat ? on.seat.toLowerCase() : 'dim'}">${on.seat || '—'}</span> → <span class="pill ${on.to ? on.to.toLowerCase() : 'dim'}">${on.to || '—'}</span>
+          <span class="small">${on.outcome === 'discarded' ? '弃传 R04' : '留'}</span>${on.skip ? ` <b class="ring-skip">跳${on.skip}</b>` : ''}${on.rerouted ? ' <span class="pill warn">改派</span>' : ''}</td>
+        <td class="num"><strong>${on.boxRemaining}</strong></td>
+        <td>${d.boxSame ? '<span class="match-yes">相同</span>' : '<span class="match-no">不同</span>'}</td>
+        <td>${d.flowChanged ? '<span class="pill info">改变</span>' : '<span class="pill dim">一致</span>'}</td>
+      </tr>`;
+    }).join('');
+    const gates = ab.gates.map((g) => `<span class="pill ${!g.ok && g.code === DB.RING_EXTRAS_DISABLED_CODE && g.stateUnchanged ? 'ok' : 'bad'}">
+      ${esc(g.op)}：${g.code || 'ok'}${g.stateUnchanged ? ' · 状态不变' : ''}</span>`).join('');
+    const finChips = (f) => `S1=${f.private.S1}${f.privateIds ? '[' + f.privateIds.S1.join(',') + ']' : ''}，S2=${f.private.S2}${f.privateIds ? '[' + f.privateIds.S2.join(',') + ']' : ''}，S3=${f.private.S3}${f.privateIds ? '[' + f.privateIds.S3.join(',') + ']' : ''}，公共=${f.public}${f.publicIds && f.publicIds.length ? '[' + f.publicIds.join(',') + ']' : ''}，盒=${f.box}`;
+    return `
+      <div class="toolbar">${gates}</div>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th class="num">手</th><th>关闭新能力：席位 → 收件（结局）</th><th class="num">盒余</th>
+        <th>启用新能力：席位 → 收件（结局/跳席/改派）</th><th class="num">盒余</th><th>盒余</th><th>流向</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+      <div class="small muted" style="margin-top:8px">关闭终态：${esc(finChips(ab.offFinal))}</div>
+      <div class="small" style="margin-top:4px;color:var(--gold-bright)">启用终态：${esc(finChips(ab.onFinal))}</div>`;
+  }
+
+  function ringPoliciesHTML(pol) {
+    const b = pol.boundary;
+    const boundary = `
+      <div class="lane-grid">
+        <div class="lane lane-a">
+          <h3>策略 A · immediate：按换向后席位重排待传牌</h3>
+          <div class="lane-sub">换向动作 seq${b.immediateReverseRow.seq}：持盒后 <strong>${b.immediateReverseRow.holderBefore} → ${b.immediateReverseRow.holderAfter}</strong>，环序立即变为 ${ringShort(b.immediateReverseRow.directionAfter)}。</div>
+          <div>在途改派：${b.immediateReroute.length ? b.immediateReroute.map((r) => `<span class="pill warn">第${r.handNo}手 ${r.cardId}：${r.oldTo} → ${r.newTo}</span>`).join(' ') : '<span class="muted">无</span>'}</div>
+          <div class="small muted">换向点时第 2 手 R02 的密封包原在 S3（S3 未开包），引擎按新环 D1（S1→S3→S2）从送牌席 S2 重算：S2 在 D1 的下家是 S1，故改派 S1，并保留 originalSentTo/reroute 审计。</div>
+        </div>
+        <div class="lane lane-b">
+          <h3>策略 B · deferred：保留原传递轮次直至交接</h3>
+          <div class="lane-sub">换向动作 seq${b.deferredReverseRow.seq}：持盒后仍为 <strong>${b.deferredReverseRow.holderAfter}</strong>，台账 directionAfter 仍为 ${ringShort(b.deferredReverseRow.directionAfter)}，新环仅暂存 stagedRing。</div>
+          <div>${b.deferredStaged ? '<span class="pill ok">S3 openPack 完成交接时提交 D1（S1→S3→S2）</span>' : '<span class="pill bad">未捕获开包提交</span>'}</div>
+          <div class="small muted">第 7 步 S3 开包（交接完成）才翻转环序；此后第 3 手由 S3 在新环下 skip=1 重算到 S1。两种策略每手盒余序列完全相同（8..0），差异只在收件流向与最终私牌分布。</div>
+        </div>
+      </div>`;
+    const rows = pol.flowDiff.map((f) => `<tr class="${f.flowSame ? '' : 'row-reverse'}">
+      <td class="num"><strong>#${f.handNo}</strong></td>
+      <td>${f.immediate.seat} 选 ${f.immediate.cardId} · ${f.immediate.seat}→${f.immediate.to}${f.immediate.skip ? ' 跳' + f.immediate.skip : ''}${f.immediate.outcome === 'discarded' ? ' · 弃传' : ''}${f.immediate.rerouted ? ' · <span class="pill warn">改派</span>' : ''}</td>
+      <td class="num">${f.immediate.boxRemaining}</td>
+      <td>${f.deferred.seat} 选 ${f.deferred.cardId} · ${f.deferred.seat}→${f.deferred.to}${f.deferred.skip ? ' 跳' + f.deferred.skip : ''}${f.deferred.outcome === 'discarded' ? ' · 弃传' : ''}${f.deferred.rerouted ? ' · <span class="pill warn">改派</span>' : ''}</td>
+      <td class="num">${f.deferred.boxRemaining}</td>
+      <td>${f.boxCountSame ? '<span class="match-yes">✓</span>' : '<span class="match-no">✗</span>'}</td>
+      <td>${f.flowSame ? '<span class="pill dim">同流向</span>' : '<span class="pill info">不同流向</span>'}</td>
+    </tr>`).join('');
+    return boundary + `<div class="table-wrap" style="margin-top:12px"><table class="data">
+      <thead><tr><th class="num">手</th><th>策略 A（immediate）取牌与流向</th><th class="num">盒余</th>
+      <th>策略 B（deferred）取牌与流向</th><th class="num">盒余</th><th>盒余同</th><th>流向</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
+  }
+
+  function ringMatrixHTML(matrix) {
+    return `<div class="ring-matrix">${matrix.map((r) => `<div class="ring-cell-card ${r.recipient ? '' : 'bad'}">
+      <div class="rm-ring">${esc(r.ring)}</div>
+      <div class="rm-order mono">${r.order.join(' → ')}</div>
+      <div class="rm-q">${r.seat} · skip=${r.skip}（前进 ${r.steps} 步）${r.skipped ? ' · 跳过 ' + r.skipped : ''}</div>
+      <div class="rm-to">→ ${r.recipient}</div>
+    </div>`).join('')}</div>`;
+  }
+
+  function ringSwapHTML(swaps) {
+    return swaps.map((s, i) => `<div class="panel-card" style="margin-bottom:12px;background:rgba(0,0,0,.22)">
+      <h4 style="color:var(--gold-bright);font-size:14px;margin-bottom:4px">配对 ${i + 1}：${esc(s.name)}
+        <span class="pill ${s.ok ? 'ok' : 'bad'}">${s.ok ? '终点/盒余/权追溯全闭合' : '存在差异'}</span></h4>
+      <div class="small muted" style="margin-bottom:8px">${esc(s.description)}</div>
+      <div class="lane-grid">
+        ${[['A', s.a], ['B', s.b]].map(([tag, side]) => `<div class="lane ${tag === 'A' ? 'lane-a' : 'lane-b'}">
+          <h4>方案 ${tag}：${esc(side.label)}</h4>
+          <div class="small">权追溯（每个提交行动者=持盒权方）：${side.rightsTraceOk ? '<span class="match-yes">✓ 全部成立</span>' : '<span class="match-no">✗</span>'}；逐动作守恒：${side.everyStepConserved ? '✓' : '✗'}</div>
+          <div class="small mono" style="margin-top:4px">S1=[${side.final.privateIds.S1.join(',') || '—'}] S2=[${side.final.privateIds.S2.join(',') || '—'}] S3=[${side.final.privateIds.S3.join(',') || '—'}]</div>
+          <div class="small mono">盒余 ${side.final.box} 张：[${side.final.boxIds.join(',')}]，持盒 ${side.final.holder}</div>
+          <div class="small">每手盒余序列：${side.perHand.map((h) => h.boxRemaining).join(' → ')}</div>
+          ${side.perHand.some((h) => h.rerouted) ? `<div class="small" style="color:var(--warn)">改派审计：${side.perHand.filter((h) => h.rerouted).map((h) => '#' + h.handNo + ' ' + h.originalSentTo + '→' + h.to).join('；')}</div>` : ''}
+        </div>`).join('')}
+      </div>
+      <div class="toolbar" style="margin-bottom:0">
+        <span class="pill ${s.endStatesEqual ? 'ok' : 'bad'}">终点身份分区相等：${s.endStatesEqual}</span>
+        <span class="pill ${s.handCountSequencesEqual ? 'ok' : 'bad'}">每手盒余序列相等：${s.handCountSequencesEqual}</span>
+        <span class="pill ${s.traceabilityOk ? 'ok' : 'bad'}">剩余牌数可追溯至取得行动权的一方：${s.traceabilityOk}</span>
+      </div>
+    </div>`).join('');
+  }
+
+  function renderRing() {
+    const root = $('#tab-ring');
+    let report;
+    try {
+      report = DB.RingLab.buildReport(App.input);
+    } catch (e) {
+      root.innerHTML = `<div class="panel-card"><div class="banner bad"><span class="banner-title">当前输入无法构建环传实验室</span>${esc(e && e.message || String(e))}。请点击顶栏「载入参考输入」选择项目自带的 data/reference-input.json（含 ringReverse / ringExtrasLab）。</div></div>`;
+      return;
+    }
+    const archived = window.DRAFT_RING_RESULTS || null;
+    const viewer = App.view === 'REFEREE' ? null : App.view;
+
+    let flowHTML = '';
+    try {
+      const sc = App.input.scenarios.ringReverse;
+      const spec = Object.assign({}, App.input, sc, { seats: App.input.seats }, { ringExtras: true, reverseMode: 'immediate' });
+      const { state } = DB.replay(spec, sc.actions);
+      const flow = DB.publicFlow(state, viewer);
+      const flowRows = flow.map((f) => `<tr class="${f.kind === 'reroute' ? 'row-reverse' : f.outcome === 'discarded' ? 'row-discard' : ''}">
+        <td class="num">${f.seq}</td>
+        <td>${f.kind === 'reroute' ? '<span class="pill warn">改派</span>' : '传递'}</td>
+        <td class="num">${f.handNo || '—'}</td>
+        <td class="mono">${f.from} → ${f.to}${f.kind === 'reroute' && f.oldTo ? `（原 ${f.oldTo}）` : ''}</td>
+        <td class="num">${f.skip || 0}</td>
+        <td class="mono small">${ringShort(f.direction)}</td>
+        <td>${f.outcome === 'discarded' ? '<span class="pill bad">弃传</span>' : '<span class="pill ok">留私牌</span>'}</td>
+        <td class="mono">${f.cardId ? esc(f.cardId) : '<span class="muted">' + (viewer ? '身份按席位视图遮蔽' : '—') + '</span>'}</td>
+      </tr>`).join('');
+      flowHTML = `<div class="table-wrap" style="max-height:360px"><table class="data">
+        <thead><tr><th class="num">步</th><th>类型</th><th class="num">手</th><th>公开流向（不依赖未选手牌身份）</th><th class="num">跳席</th><th>当时环序</th><th>结局</th><th>牌张身份</th></tr></thead>
+        <tbody>${flowRows}</tbody></table></div>
+        <div class="small muted" style="margin-top:6px">当前视图：${App.view === 'REFEREE' ? '裁判·全桌（最后一列给身份）' : App.view + ' 席位视图（牌张身份列遮蔽，路线/计数/结局照常公开）'}</div>
+        <h4 style="color:var(--gold-bright);margin:14px 0 6px">匿名牌堆来源链（同一运行）</h4>
+        ${provenanceChainHTML(state, viewer)}`;
+    } catch (e) {
+      flowHTML = `<div class="banner warn">流向视图构建失败：${esc(e && e.message || String(e))}</div>`;
+    }
+
+    const lt = report.lastTwo;
+    root.innerHTML = `
+      <div class="panel-card">
+        <h3>⑥ 轮次换向 · 弃传 · 跳席 对照实验室
+          <span class="tag">引擎 RingLab 实时计算；Node 侧 <code>npm run ring</code> 产出 tests/ring-extras-results.json</span>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-sm btn-dark" data-act="r-go-table" data-key="ringReverse">在牌桌操作剧本 A</button>
+          <button type="button" class="btn btn-sm btn-dark" data-act="r-go-table" data-key="ringReverseHold">在牌桌操作剧本 B</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-act="r-refresh">↻ 重新计算</button>
+        </h3>
+        <div class="banner ${report.summary.ok ? 'ok' : 'bad'}">
+          <span class="banner-title">验收汇总：${report.summary.passed} / ${report.summary.total} 项通过${report.summary.ok ? ' —— 全部满足任务验收点' : ' —— 存在失败项'}</span>
+          引擎 v${esc(report.engineVersion)}；结果产物 <code>tests/ring-extras-results.json</code>${archived ? `；浏览器内嵌存档 ${archived.summary.passed}/${archived.summary.total}（recordedAt ${esc(archived.recordedAt || '—')}）` : '；未内嵌存档（运行 npm run ring 与 npm run build）'}。
+        </div>
+        ${ringChecksHTML(report)}
+      </div>
+
+      <div class="panel-card">
+        <h3>① 反向传牌 + 跳过一席：收件环重算矩阵（12 格）</h3>
+        ${ringMatrixHTML(report.skipMatrix)}
+      </div>
+
+      <div class="panel-card">
+        <h3>② 两种换向语义在换向点的表现：A 即时重排 vs B 保留原轮次至交接</h3>
+        ${ringPoliciesHTML(report.policies)}
+      </div>
+
+      <div class="panel-card">
+        <h3>③ A/B 开关对照：关闭新能力 vs 同一输入启用它（按手号复查每手剩余牌数）</h3>
+        ${ringABHTML(report.abToggle)}
+      </div>
+
+      <div class="panel-card">
+        <h3>④ 逐手公开流向与匿名牌堆来源（信息边界）</h3>
+        ${flowHTML}
+      </div>
+
+      <div class="panel-card">
+        <h3>⑤ 交换行动先后：每手剩余牌数追溯至取得行动权的一方</h3>
+        ${ringSwapHTML(report.orderSwap)}
+      </div>
+
+      <div class="panel-card">
+        <h3>⑥ 最后两席同时改选：牌张身份全桌守恒证书</h3>
+        <div class="banner ${lt.productionConservationOk ? 'ok' : 'bad'}"><span class="banner-title">${esc(lt.certificate)}</span></div>
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>协议</th><th class="num">交错数</th><th class="num">坏交错</th><th class="num">双取交错</th><th>结论</th></tr></thead>
+          <tbody>
+            ${[['locked-handoff（锁定交接）', lt.lockedHandoff], ['revocable-safe（安全可撤销预约）', lt.revocableSafe], ['revocable-naive（朴素预约·反面）', lt.revocableNaive]].map(([label, x]) => `<tr class="${x.badSchedules ? 'row-reject' : ''}">
+              <td>${label}</td><td class="num">${x.schedules}</td><td class="num">${x.badSchedules}</td><td class="num">${x.doubleTakeSchedules}</td>
+              <td>${x.badSchedules ? '<span class="pill bad">复现事故</span>' : '<span class="pill ok">全交错守恒</span>'}</td></tr>`).join('')}
+          </tbody></table></div>
+        <div class="small muted" style="margin-top:8px">该证书由既有并发实验室 Lab.compare 对 ${esc(lt.scenario)}（目标 ${esc(lt.target)}，最后两席 ${lt.lastTwo.join(' 与 ')}）枚举全部交错得到，并作为第 15 项环传总验收的一部分记入结果 JSON。</div>
+      </div>`;
+  }
+
   /* ---------------- 参考输入加载 / 导出 / 存档 ---------------- */
   function exportRoundOrder() {
     Table.init();
@@ -1103,6 +1484,7 @@
         const sameBuiltin = JSON.stringify(data) === JSON.stringify(BUILTIN_INPUT);
         App.builtin = sameBuiltin;
         App.expected = sameBuiltin ? BUILTIN_EXPECTED : null;
+        if (!data.scenarios[Table.key]) Table.key = 'canonical';
         Table.state = null; Table.init();
         Withdraw.A = null; Withdraw.B = null; Withdraw.init();
         Concurrent.compare = null; Concurrent.runner = null; Concurrent.init();
@@ -1152,11 +1534,12 @@
     else if (App.tab === 'concurrent') renderConcurrent();
     else if (App.tab === 'practice') renderPractice();
     else if (App.tab === 'ledger') renderLedger();
+    else if (App.tab === 'ring') renderRing();
   }
   function switchTab(key) {
     App.tab = key;
     $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === key));
-    ['table', 'withdraw', 'concurrent', 'practice', 'ledger'].forEach((k) => {
+    ['table', 'withdraw', 'concurrent', 'practice', 'ledger', 'ring'].forEach((k) => {
       const panel = $('#tab-' + k);
       panel.classList.toggle('active', k === key);
       panel.hidden = k !== key;
@@ -1197,14 +1580,25 @@
     if (act === 'wb-lock-only') { Withdraw.lockB(); return; }
     if (act === 'wb-branch-lock') { Withdraw.branchBLock(); return; }
     if (act === 'wb-branch-redeal') { Withdraw.branchBRedeal(); return; }
+    if (act === 'r-refresh') { renderRing(); toast('环传实验室已按当前输入重新计算', 'ok'); return; }
+    if (act === 'r-go-table') { Table.setScenario(actEl.dataset.key || 'ringReverse'); switchTab('table'); return; }
     Table.act(act, actEl);
   });
 
   document.addEventListener('change', (e) => {
     const sel = e.target.closest('[data-change]');
     if (!sel) return;
-    if (sel.dataset.change === 't-withdraw-seat') Table.withdrawSeat = sel.value;
-    if (sel.dataset.change === 'p-track') Practice.setTrack(sel.value);
+    const dc = sel.dataset.change;
+    if (dc === 't-scenario') { Table.setScenario(sel.value); return; }
+    if (dc === 't-extras') { Table.applyExtrasToggle(sel.checked); return; }
+    if (dc === 't-reverse-mode') {
+      Table.reverseMode = sel.value === 'deferred' ? 'deferred' : 'immediate';
+      if (Table.state && Table.state.options) Table.state.options.reverseMode = Table.reverseMode;
+      renderTable(); return;
+    }
+    if (dc === 't-skip') { Table.skip = Number(sel.value) === 1 ? 1 : 0; renderTable(); return; }
+    if (dc === 't-withdraw-seat') Table.withdrawSeat = sel.value;
+    if (dc === 'p-track') Practice.setTrack(sel.value);
   });
 
   $$('.tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));

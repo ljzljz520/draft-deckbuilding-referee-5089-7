@@ -1,0 +1,78 @@
+============================================================
+ 三人环传 · 小牌盒 —— 轮次换向 / 弃传 / 跳席 验收结果
+ engine v1.1.0 · node v22.23.4
+ 输入: data/reference-input.json（scenarios.ringReverse / ringReverseHold / ringExtrasLab）
+ 内核: assets/engine.js RingLab.buildReport（与浏览器⑥标签共用）
+============================================================
+ 1  PASS  skip-ring-recompute
+      反向传牌 + 跳过一席同时发生：收件环按换向后环序重算（D1 S1 skip1→S2；D1 S2 skip1→S3）
+      └ {"ring":"换向 D1","order":["S1","S3","S2"],"seat":"S1","skip":1,"steps":2,"recipient":"S2","skipped":"S3"} / {"ring":"换向 D1","order":["S1","S3","S2"],"seat":"S2","skip":1,"steps":2,"recipient":"S3","skipped":"S1"}
+ 2  PASS  skip-matrix-complete
+      跳席矩阵覆盖 2 环序 × 3 席 × 2 跳席 = 12 个收件结果
+      └ rows=12
+ 3  PASS  policy-immediate-reroutes
+      策略A『按换向后席位重排待传牌』：换向行持盒后由 S3 重算为 S1，手#2 留 rerouted 审计
+      └ immediateReverseRow={"holderBefore":"S3","holderAfter":"S1","directionAfter":["S1","S3","S2"]} reroute=[{"handNo":2,"seat":"S2","cardId":"R02","from":"S2","oldTo":"S3","newTo":"S1","skip":0}]
+ 4  PASS  policy-deferred-keeps-leg
+      策略B『保留原传递轮次直至交接』：换向行持盒后仍为 S3、环序不变，S3 开包后才提交 D1
+      └ deferredReverseRow={"holderBefore":"S3","holderAfter":"S3","directionAfter":["S1","S2","S3"]} committedAfterOpen=true
+ 5  PASS  policy-both-conserved
+      两策略全程每动作牌张身份守恒，终点计数各自闭合
+      └ immediate={"private":{"S1":4,"S2":2,"S3":2},"box":0,"pending":0,"public":1} deferred={"private":{"S1":2,"S2":3,"S3":3},"box":0,"pending":0,"public":1}
+ 6  PASS  policy-per-hand-counts
+      两策略每手传递后盒余同为 8..0（差异只在收件流向与取牌席位），可逐手复查
+      └ #1 盒余8/8 流向 S1→S2 vs S1→S2；#2 盒余7/7 流向 S2→S1 vs S2→S3；#3 盒余6/6 流向 S1→S2 vs S3→S1；#4 盒余5/5 流向 S2→S1 vs S1→S3；#5 盒余4/4 流向 S1→S3 vs S3→S2；#6 盒余3/3 流向 S3→S2 vs S2→S1；#7 盒余2/2 流向 S2→S1 vs S1→S3；#8 盒余1/1 流向 S1→S3 vs S3→S2；#9 盒余0/0 流向 S3→S2 vs S2→S1
+ 7  PASS  provenance-after-reversal
+      换向后仍可核对匿名牌堆来源：链含 9 手、换向审计与改派记录
+      └ chain=9 reversals=1 routes=10
+ 8  PASS  ab-gates-when-off
+      关闭新能力时换向/弃传/跳席三个新动作均被 RING_EXTRAS_DISABLED 拒绝且状态不变
+      └ [{"op":"reverseDirection","ok":false,"code":"RING_EXTRAS_DISABLED","stateUnchanged":true},{"op":"discardPass","ok":false,"code":"RING_EXTRAS_DISABLED","stateUnchanged":true},{"op":"pass","ok":false,"code":"RING_EXTRAS_DISABLED","stateUnchanged":true}]
+ 9  PASS  ab-off-legacy-counts
+      同输入关闭新能力：旧环序 9 手盒余 8..0，终态私牌 3/3/3、公共弃牌 0
+      └ {"perHand":[{"handNo":1,"boxRemaining":8,"seat":"S1","to":"S2","outcome":"kept"},{"handNo":2,"boxRemaining":7,"seat":"S2","to":"S3","outcome":"kept"},{"handNo":3,"boxRemaining":6,"seat":"S3","to":"S1","outcome":"kept"},{"handNo":4,"boxRemaining":5,"seat":"S1","to":"S2","outcome":"kept"},{"handNo":5,"boxRemaining":4,"seat":"S2","to":"S3","outcome":"kept"},{"handNo":6,"boxRemaining":3,"seat":"S3","to":"S1","outcome":"kept"},{"handNo":7,"boxRemaining":2,"seat":"S1","to":"S2","outcome":"kept"},{"handNo":8,"boxRemaining":1,"seat":"S2","to":"S3","outcome":"kept"},{"handNo":9,"boxRemaining":0,"seat":
+10  PASS  ab-on-new-counts
+      同一输入启用新能力：9 手盒余仍 8..0，但 R04 弃传入公共堆、收件环随换向/跳席改变
+      └ {"perHand":[{"handNo":1,"boxRemaining":8,"seat":"S1","to":"S2","outcome":"kept","skip":0,"rerouted":false},{"handNo":2,"boxRemaining":7,"seat":"S2","to":"S1","outcome":"kept","skip":0,"rerouted":true},{"handNo":3,"boxRemaining":6,"seat":"S1","to":"S2","outcome":"kept","skip":1,"rerouted":false},{"handNo":4,"boxRemaining":5,"seat":"S2","to":"S1","outcome":"discarded","skip":0,"rerouted":false},{"handNo":5,"boxRemaining":4,"seat":"S1","to":"S3","outcome":"kept","skip":0,"rerouted":false},{"handNo":6,"boxRemaining":3,"seat":"S3","to":"S2","outcome":"kept","skip":0,"rerouted":false},{"handNo":7,"b
+11  PASS  ab-difference-attributable
+      开/关两次按手号读取每手剩余牌数：盒余序列完全相同（8..0），但 #2、#3、#4、#5、#6、#7、#8、#9 的取牌席/流向/结局不同，差异可归因于本次能力选择（同牌盒、同选牌次序 R01..R09）
+      └ 盒余逐手相同；流向改变的手：#2,#3,#4,#5,#6,#7,#8,#9
+12  PASS  order-swap:换向↔选牌先后（暂存边界）
+      交换行动先后后每手剩余牌数仍可追溯至取得行动权的一方（换向↔选牌先后（暂存边界））
+      └ A 先换向再选 R01 并传递；B 先选 R01 暂存、再换向、再传递。传递时才按当前环序计算收件席，两版终点身份与每手盒余一致。；A 权追溯=true 终点相等=true 盒余序列相等=true
+13  PASS  order-swap:换向↔传递先后（密封在途边界）
+      交换行动先后后每手剩余牌数仍可追溯至取得行动权的一方（换向↔传递先后（密封在途边界））
+      └ A 换向发生在首次传递之前，pass 直接走新环 S1→S3；B 先按旧环传给 S2，再即时换向把在途包改派到 S3（留 rerouted 审计）。两版终点一致，B 多一条改派记录。；A 权追溯=true 终点相等=true 盒余序列相等=true
+14  PASS  last-two-conservation-recorded
+      最后两席同时改选：锁定交接/安全预约全部交错全桌身份守恒，朴素反面 6/6 复现双取
+      └ 最后两席 S2 与 S3 同时改选 B02：锁定后交接 2 个交错全部守恒（0 双取）；安全可撤销预约 6 交错全部守恒；朴素预约 6/6 复现双取（反面）。
+15  PASS  all-ring-runs-conservation
+      本次全部环传运行（两策略/A-B/顺序交换）每个动作后牌张身份全桌守恒
+      └ ringReverse:ok ringReverseHold:ok ringReverse:ok ringReverse:ok swap:ok swap:ok swap:ok swap:ok
+------------------------------------------------------------
+ 汇总：15 / 15 通过，0 失败
+
+A/B 每手剩余牌数对照（同一 R01-R09 牌盒、同选牌次序）：
+  手  关闭新能力(旧环)        启用新能力(换向+弃传)        盒余相同  流向改变
+  #1   S1→S2  kept     余 8   S1→S2  kept     余 8         是       否
+  #2   S2→S3  kept     余 7   S2→S1  kept     余 7 [改派]   是       是
+  #3   S3→S1  kept     余 6   S1→S2  kept     余 6         是       是
+  #4   S1→S2  kept     余 5   S2→S1  discarded 余 5         是       是
+  #5   S2→S3  kept     余 4   S1→S3  kept     余 4         是       是
+  #6   S3→S1  kept     余 3   S3→S2  kept     余 3         是       是
+  #7   S1→S2  kept     余 2   S2→S1  kept     余 2         是       是
+  #8   S2→S3  kept     余 1   S1→S3  kept     余 1         是       是
+  #9   S3→S1  kept     余 0   S3→S2  kept     余 0         是       是
+  关闭终态：{"S1":["R01","R04","R07"],"S2":["R02","R05","R08"],"S3":["R03","R06","R09"]} 公共=0
+  启用终态：{"S1":["R01","R03","R05","R08"],"S2":["R02","R07"],"S3":["R06","R09"]} 公共=["R04"]
+
+两策略换向边界：
+  immediate 换向行 holder S3→S1，改派 #2 S3→S1）
+  deferred  换向行 holder S3→S3，开包后提交 D1=true
+
+顺序交换：
+  · 换向↔选牌先后（暂存边界）：ok=true 终点相等=true 盒余序列相等=true 行动权追溯=true
+  · 换向↔传递先后（密封在途边界）：ok=true 终点相等=true 盒余序列相等=true 行动权追溯=true
+
+最后两席同时改选守恒证书：
+  最后两席 S2 与 S3 同时改选 B02：锁定后交接 2 个交错全部守恒（0 双取）；安全可撤销预约 6 交错全部守恒；朴素预约 6/6 复现双取（反面）。

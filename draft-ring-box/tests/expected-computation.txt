@@ -95,3 +95,57 @@ seq6 redeal       null box 11→11 holder S2→S2 ok=true
     "doubleTakeSchedules": 0
   }
 }
+
+== 环向跳席矩阵独立预期（12 格）==
+  原方向 D0 S1S2S3 S1 skip=0 => S2
+  原方向 D0 S1S2S3 S1 skip=1 => S3（跳过 S2）
+  原方向 D0 S1S2S3 S2 skip=0 => S3
+  原方向 D0 S1S2S3 S2 skip=1 => S1（跳过 S3）
+  原方向 D0 S1S2S3 S3 skip=0 => S1
+  原方向 D0 S1S2S3 S3 skip=1 => S2（跳过 S1）
+  换向 D1 S1S3S2 S1 skip=0 => S3
+  换向 D1 S1S3S2 S1 skip=1 => S2（跳过 S3）
+  换向 D1 S1S3S2 S2 skip=0 => S1
+  换向 D1 S1S3S2 S2 skip=1 => S3（跳过 S1）
+  换向 D1 S1S3S2 S3 skip=0 => S2
+  换向 D1 S1S3S2 S3 skip=1 => S1（跳过 S2）
+
+== ringReverse 每手流向独立预期 ==
+  #1 seq2 S1 选 R01 [kept] S1→S2 skip=0 盒余 8 环 S1S2S3
+  #2 seq5 S2 选 R02 [kept] S2→S1 skip=0 [改派自 S3] 盒余 7 环 S1S2S3
+  #3 seq9 S1 选 R03 [kept] S1→S2 skip=1 盒余 6 环 S1S3S2
+  #4 seq12 S2 选 R04 [discarded] S2→S1 skip=0 盒余 5 环 S1S3S2
+  #5 seq16 S1 选 R05 [kept] S1→S3 skip=0 盒余 4 环 S1S3S2
+  #6 seq19 S3 选 R06 [kept] S3→S2 skip=0 盒余 3 环 S1S3S2
+  #7 seq22 S2 选 R07 [kept] S2→S1 skip=0 盒余 2 环 S1S3S2
+  #8 seq25 S1 选 R08 [kept] S1→S3 skip=0 盒余 1 环 S1S3S2
+  #9 seq28 S3 选 R09 [kept] S3→S2 skip=0 盒余 0 环 S1S3S2
+  终点：box=0 holder=S2 round=2 private={"S1":["R01","R03","R05","R08"],"S2":["R02","R07"],"S3":["R06","R09"]} public=["R04"]
+  换向审计：seq6/immediate S1S2S3→S1S3S2 reroute=1 committedAt=6
+
+== ringReverseHold 每手流向独立预期 ==
+  #1 seq2 S1 选 R01 [kept] S1→S2 skip=0 盒余 8 环 S1S2S3
+  #2 seq5 S2 选 R02 [kept] S2→S3 skip=0 盒余 7 环 S1S2S3
+  #3 seq9 S3 选 R03 [kept] S3→S1 skip=1 盒余 6 环 S1S3S2
+  #4 seq12 S1 选 R04 [discarded] S1→S3 skip=0 盒余 5 环 S1S3S2
+  #5 seq16 S3 选 R05 [kept] S3→S2 skip=0 盒余 4 环 S1S3S2
+  #6 seq19 S2 选 R06 [kept] S2→S1 skip=0 盒余 3 环 S1S3S2
+  #7 seq22 S1 选 R07 [kept] S1→S3 skip=0 盒余 2 环 S1S3S2
+  #8 seq25 S3 选 R08 [kept] S3→S2 skip=0 盒余 1 环 S1S3S2
+  #9 seq28 S2 选 R09 [kept] S2→S1 skip=0 盒余 0 环 S1S3S2
+  终点：box=0 holder=S1 round=2 private={"S1":["R01","R07"],"S2":["R02","R06","R09"],"S3":["R03","R05","R08"]} public=["R04"]
+  换向审计：seq6/deferred S1S2S3→S1S3S2 reroute=0 committedAt=7
+
+== A/B 关闸探针独立预期 ==
+  reverseDirection ok=false code=RING_EXTRAS_DISABLED stateUnchanged=true
+  discardPass ok=false code=RING_EXTRAS_DISABLED stateUnchanged=true
+  pass ok=false code=RING_EXTRAS_DISABLED stateUnchanged=true
+  off 终点：{"S1":["R01","R04","R07"],"S2":["R02","R05","R08"],"S3":["R03","R06","R09"]} public=[] 盒余序列=8,7,6,5,4,3,2,1,0
+
+== 顺序交换：换向↔选牌先后（暂存边界） ==
+  A 终点 {"S1":["R01"],"S2":[],"S3":["R02"]} box=R03,R04,R05,R06,R07,R08,R09
+  B 终点 {"S1":["R01"],"S2":[],"S3":["R02"]} box=R03,R04,R05,R06,R07,R08,R09 B 改派手=
+
+== 顺序交换：换向↔传递先后（密封在途边界） ==
+  A 终点 {"S1":["R01"],"S2":[],"S3":["R02"]} box=R03,R04,R05,R06,R07,R08,R09
+  B 终点 {"S1":["R01"],"S2":[],"S3":["R02"]} box=R03,R04,R05,R06,R07,R08,R09 B 改派手=#1→S2改S3

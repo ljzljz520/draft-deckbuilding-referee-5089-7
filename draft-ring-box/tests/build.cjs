@@ -29,6 +29,14 @@ function writeEmbedded(globalName, jsonPath, outPath) {
 writeEmbedded('DRAFT_REFERENCE_INPUT', 'data/reference-input.json', 'assets/reference-data.js');
 writeEmbedded('DRAFT_REFERENCE_EXPECTED', 'data/reference-expected.json', 'assets/reference-expected-data.js');
 
+// 环传换向/弃传验收结果（tests/ring-extras-check.cjs 产出的「这项结果」）内嵌为浏览器全局
+const ringResultsJsonPath = path.join(ROOT, 'tests', 'ring-extras-results.json');
+if (fs.existsSync(ringResultsJsonPath)) {
+  writeEmbedded('DRAFT_RING_RESULTS', 'tests/ring-extras-results.json', 'assets/ring-results-data.js');
+} else {
+  console.warn('跳过 assets/ring-results-data.js：tests/ring-extras-results.json 不存在，请先运行 npm run ring');
+}
+
 // 导出 canonical 参考局的「本轮次序」存档（小牌盒内存的本轮次序）
 const canonical = input.scenarios.canonical;
 const { state } = DraftBox.replay(
@@ -74,6 +82,16 @@ const embExpected = loadEmbedded('assets/reference-expected-data.js', 'DRAFT_REF
 if (JSON.stringify(embInput) !== JSON.stringify(input)) throw new Error('内嵌参考输入与 JSON 不一致');
 if (JSON.stringify(embExpected) !== JSON.stringify(expected)) throw new Error('内嵌预期值与 JSON 不一致');
 console.log('内嵌数据与 data/*.json 一致性校验通过');
+
+const ringResultsRel = 'tests/ring-extras-results.json';
+const ringEmbeddedPath = path.join(ROOT, 'assets', 'ring-results-data.js');
+if (fs.existsSync(ringEmbeddedPath)) {
+  const embRing = loadEmbedded('assets/ring-results-data.js', 'DRAFT_RING_RESULTS');
+  const ringJson = readJson(ringResultsRel);
+  if (JSON.stringify(embRing) !== JSON.stringify(ringJson)) throw new Error('内嵌环传结果与 tests/ring-extras-results.json 不一致');
+  if (!embRing.summary || !embRing.summary.ok) throw new Error('环传验收结果存在失败项，不应内嵌为通过报告');
+  console.log('内嵌环传验收结果与 ' + ringResultsRel + ' 一致性校验通过（' + embRing.summary.passed + '/' + embRing.summary.total + '）');
+}
 
 // 实际断言输出存档内嵌为字符串全局（浏览器⑤标签直接展示，file:// 无需 fetch）
 const actualTxtPath = path.join(ROOT, 'tests', 'actual-output.txt');

@@ -177,6 +177,199 @@
         { "op": "select", "seat": "S3", "card": "T09" },
         { "op": "pass", "seat": "S3" }
       ]
+    },
+    "ringReverse": {
+      "title": "换向·弃传演示盒：9 张 R 卡，即时重排策略（换向重算在途收件环 + 反向跳席 + 弃传公共堆 + 再启一轮）",
+      "description": "同一三人环传小牌盒缩小为 R01-R09 九张。前两手沿原环 S1→S2→S3；第 6 步在第 2 手余牌密封于 S3、S3 未开包时执行轮次换向（immediate），引擎按换向后环序 S1→S3→S2 把在途牌包重派给 S1；第 9 步 S1 在新环序下跳过一席（skip=1），收件环重算为 S2；第 12 步 S2 弃传 R04 入公共弃牌堆；第 13 步开启第二轮，随后完成第二轮新手牌。每手传递后盒余严格为 8..0。",
+      "ringExtras": true,
+      "reverseMode": "immediate",
+      "cards": [
+        { "id": "R01", "name": "环传卡 01", "cost": 1, "kind": "环传" },
+        { "id": "R02", "name": "环传卡 02", "cost": 2, "kind": "环传" },
+        { "id": "R03", "name": "环传卡 03", "cost": 2, "kind": "环传" },
+        { "id": "R04", "name": "环传卡 04 · 弃传", "cost": 3, "kind": "弃传" },
+        { "id": "R05", "name": "环传卡 05", "cost": 3, "kind": "环传" },
+        { "id": "R06", "name": "环传卡 06", "cost": 4, "kind": "环传" },
+        { "id": "R07", "name": "环传卡 07", "cost": 5, "kind": "环传" },
+        { "id": "R08", "name": "环传卡 08", "cost": 3, "kind": "环传" },
+        { "id": "R09", "name": "环传卡 09", "cost": 4, "kind": "环传" }
+      ],
+      "initialBox": ["R01", "R02", "R03", "R04", "R05", "R06", "R07", "R08", "R09"],
+      "holder": "S1",
+      "actions": [
+        { "op": "select", "seat": "S1", "card": "R01" },
+        { "op": "pass", "seat": "S1" },
+        { "op": "openPack", "seat": "S2" },
+        { "op": "select", "seat": "S2", "card": "R02" },
+        { "op": "pass", "seat": "S2" },
+        { "op": "reverseDirection", "mode": "immediate", "expect": { "ok": true } },
+        { "op": "openPack", "seat": "S1" },
+        { "op": "select", "seat": "S1", "card": "R03" },
+        { "op": "pass", "seat": "S1", "skip": 1 },
+        { "op": "openPack", "seat": "S2" },
+        { "op": "select", "seat": "S2", "card": "R04" },
+        { "op": "discardPass", "seat": "S2", "expect": { "ok": true } },
+        { "op": "beginRound", "expect": { "ok": true } },
+        { "op": "openPack", "seat": "S1" },
+        { "op": "select", "seat": "S1", "card": "R05" },
+        { "op": "pass", "seat": "S1" },
+        { "op": "openPack", "seat": "S3" },
+        { "op": "select", "seat": "S3", "card": "R06" },
+        { "op": "pass", "seat": "S3" },
+        { "op": "openPack", "seat": "S2" },
+        { "op": "select", "seat": "S2", "card": "R07" },
+        { "op": "pass", "seat": "S2" },
+        { "op": "openPack", "seat": "S1" },
+        { "op": "select", "seat": "S1", "card": "R08" },
+        { "op": "pass", "seat": "S1" },
+        { "op": "openPack", "seat": "S3" },
+        { "op": "select", "seat": "S3", "card": "R09" },
+        { "op": "pass", "seat": "S3" }
+      ]
+    },
+    "ringReverseHold": {
+      "title": "换向·保留原轮次策略对照盒：同一 9 张 R 卡，deferred 换向不重路由在途包",
+      "description": "与 ringReverse 同牌盒、同选牌次序 R01..R09，但第 6 步换向采用 deferred：环序仍为 S1→S2→S3，第 2 手余牌仍在 S3；第 7 步 S3 开包完成交接后才提交新环序 S1→S3→S2。此后第 3 手 S3 在新环序下跳过一席（skip=1）重算到 S1；第 4 手 S1 弃传 R04。用于与 immediate 策略逐手比较收件流向（盒余序列相同，取牌席位与私牌分布不同）。",
+      "ringExtras": true,
+      "reverseMode": "deferred",
+      "cards": [
+        { "id": "R01", "name": "环传卡 01", "cost": 1, "kind": "环传" },
+        { "id": "R02", "name": "环传卡 02", "cost": 2, "kind": "环传" },
+        { "id": "R03", "name": "环传卡 03", "cost": 2, "kind": "环传" },
+        { "id": "R04", "name": "环传卡 04 · 弃传", "cost": 3, "kind": "弃传" },
+        { "id": "R05", "name": "环传卡 05", "cost": 3, "kind": "环传" },
+        { "id": "R06", "name": "环传卡 06", "cost": 4, "kind": "环传" },
+        { "id": "R07", "name": "环传卡 07", "cost": 5, "kind": "环传" },
+        { "id": "R08", "name": "环传卡 08", "cost": 3, "kind": "环传" },
+        { "id": "R09", "name": "环传卡 09", "cost": 4, "kind": "环传" }
+      ],
+      "initialBox": ["R01", "R02", "R03", "R04", "R05", "R06", "R07", "R08", "R09"],
+      "holder": "S1",
+      "actions": [
+        { "op": "select", "seat": "S1", "card": "R01" },
+        { "op": "pass", "seat": "S1" },
+        { "op": "openPack", "seat": "S2" },
+        { "op": "select", "seat": "S2", "card": "R02" },
+        { "op": "pass", "seat": "S2" },
+        { "op": "reverseDirection", "mode": "deferred", "expect": { "ok": true } },
+        { "op": "openPack", "seat": "S3" },
+        { "op": "select", "seat": "S3", "card": "R03" },
+        { "op": "pass", "seat": "S3", "skip": 1 },
+        { "op": "openPack", "seat": "S1" },
+        { "op": "select", "seat": "S1", "card": "R04" },
+        { "op": "discardPass", "seat": "S1", "expect": { "ok": true } },
+        { "op": "beginRound", "expect": { "ok": true } },
+        { "op": "openPack", "seat": "S3" },
+        { "op": "select", "seat": "S3", "card": "R05" },
+        { "op": "pass", "seat": "S3" },
+        { "op": "openPack", "seat": "S2" },
+        { "op": "select", "seat": "S2", "card": "R06" },
+        { "op": "pass", "seat": "S2" },
+        { "op": "openPack", "seat": "S1" },
+        { "op": "select", "seat": "S1", "card": "R07" },
+        { "op": "pass", "seat": "S1" },
+        { "op": "openPack", "seat": "S3" },
+        { "op": "select", "seat": "S3", "card": "R08" },
+        { "op": "pass", "seat": "S3" },
+        { "op": "openPack", "seat": "S2" },
+        { "op": "select", "seat": "S2", "card": "R09" },
+        { "op": "pass", "seat": "S2" }
+      ]
+    }
+  },
+  "ringExtrasLab": {
+    "note": "轮次换向/弃传/跳席的受控对照实验室数据：A/B 开关使用同一 R01-R09 牌盒与同一选牌次序；顺序交换成对剧本只改动作先后。由 assets/engine.js RingLab 与 tests/ring-extras-check.cjs 消费。",
+    "ab": {
+      "offActions": [
+        { "op": "select", "seat": "S1", "card": "R01" },
+        { "op": "pass", "seat": "S1" },
+        { "op": "openPack", "seat": "S2" },
+        { "op": "select", "seat": "S2", "card": "R02" },
+        { "op": "pass", "seat": "S2" },
+        { "op": "openPack", "seat": "S3" },
+        { "op": "select", "seat": "S3", "card": "R03" },
+        { "op": "pass", "seat": "S3" },
+        { "op": "openPack", "seat": "S1" },
+        { "op": "select", "seat": "S1", "card": "R04" },
+        { "op": "pass", "seat": "S1" },
+        { "op": "openPack", "seat": "S2" },
+        { "op": "select", "seat": "S2", "card": "R05" },
+        { "op": "pass", "seat": "S2" },
+        { "op": "openPack", "seat": "S3" },
+        { "op": "select", "seat": "S3", "card": "R06" },
+        { "op": "pass", "seat": "S3" },
+        { "op": "openPack", "seat": "S1" },
+        { "op": "select", "seat": "S1", "card": "R07" },
+        { "op": "pass", "seat": "S1" },
+        { "op": "openPack", "seat": "S2" },
+        { "op": "select", "seat": "S2", "card": "R08" },
+        { "op": "pass", "seat": "S2" },
+        { "op": "openPack", "seat": "S3" },
+        { "op": "select", "seat": "S3", "card": "R09" },
+        { "op": "pass", "seat": "S3" }
+      ]
+    },
+    "orderSwap": {
+      "pairs": [
+        {
+          "name": "换向↔选牌先后（暂存边界）",
+          "description": "A 先换向再选 R01 并传递；B 先选 R01 暂存、再换向、再传递。传递时才按当前环序计算收件席，两版终点身份与每手盒余一致。",
+          "scenarioKey": "ringReverse",
+          "a": {
+            "label": "A：换向 → 选 R01 → 传递 → S3 开包 → 选 R02 → 传递",
+            "overrides": { "ringExtras": true, "reverseMode": "immediate" },
+            "actions": [
+              { "op": "reverseDirection", "mode": "immediate" },
+              { "op": "select", "seat": "S1", "card": "R01" },
+              { "op": "pass", "seat": "S1" },
+              { "op": "openPack", "seat": "S3" },
+              { "op": "select", "seat": "S3", "card": "R02" },
+              { "op": "pass", "seat": "S3" }
+            ]
+          },
+          "b": {
+            "label": "B：选 R01 暂存 → 换向 → 传递 → S3 开包 → 选 R02 → 传递",
+            "overrides": { "ringExtras": true, "reverseMode": "immediate" },
+            "actions": [
+              { "op": "select", "seat": "S1", "card": "R01" },
+              { "op": "reverseDirection", "mode": "immediate" },
+              { "op": "pass", "seat": "S1" },
+              { "op": "openPack", "seat": "S3" },
+              { "op": "select", "seat": "S3", "card": "R02" },
+              { "op": "pass", "seat": "S3" }
+            ]
+          }
+        },
+        {
+          "name": "换向↔传递先后（密封在途边界）",
+          "description": "A 换向发生在首次传递之前，pass 直接走新环 S1→S3；B 先按旧环传给 S2，再即时换向把在途包改派到 S3（留 rerouted 审计）。两版终点一致，B 多一条改派记录。",
+          "scenarioKey": "ringReverse",
+          "a": {
+            "label": "A：换向 → 选 R01 → 按新环传给 S3 → S3 开包 → 选 R02 → 传 S2",
+            "overrides": { "ringExtras": true, "reverseMode": "immediate" },
+            "actions": [
+              { "op": "reverseDirection", "mode": "immediate" },
+              { "op": "select", "seat": "S1", "card": "R01" },
+              { "op": "pass", "seat": "S1" },
+              { "op": "openPack", "seat": "S3" },
+              { "op": "select", "seat": "S3", "card": "R02" },
+              { "op": "pass", "seat": "S3" }
+            ]
+          },
+          "b": {
+            "label": "B：选 R01 → 按旧环传给 S2 → 换向改派 S3 → S3 开包 → 选 R02 → 传 S2",
+            "overrides": { "ringExtras": true, "reverseMode": "immediate" },
+            "actions": [
+              { "op": "select", "seat": "S1", "card": "R01" },
+              { "op": "pass", "seat": "S1" },
+              { "op": "reverseDirection", "mode": "immediate" },
+              { "op": "openPack", "seat": "S3" },
+              { "op": "select", "seat": "S3", "card": "R02" },
+              { "op": "pass", "seat": "S3" }
+            ]
+          }
+        }
+      ]
     }
   }
 };
