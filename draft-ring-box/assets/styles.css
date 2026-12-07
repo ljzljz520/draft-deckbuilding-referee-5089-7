@@ -453,3 +453,19 @@ pre.actual-out {
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: rgba(224,164,88,.35); border-radius: 6px; }
 ::-webkit-scrollbar-track { background: rgba(0,0,0,.2); }
+
+/* 换向实验室 / 匿名盒来源 */
+.provenance {
+  display: flex; flex-direction: column; gap: 4px;
+  background: rgba(8,26,19,.55); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+}
+.prov-row { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; border-bottom: 1px dashed rgba(255,255,255,.07); padding: 2px 0; }
+.prov-row span { color: var(--text-dim); }
+.prov-row strong { color: var(--gold-bright); font-family: var(--mono); }
+.lab-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+@media (max-width: 1180px) { .lab-grid { grid-template-columns: 1fr; } }
+.cap-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.cap-pill { font-size: 12px; padding: 4px 10px; border-radius: 20px; border: 1px solid var(--line); background: rgba(0,0,0,.25); }
+.cap-pill.on { border-color: var(--ok); color: var(--ok); }
+.cap-pill.off { border-color: var(--bad); color: var(--bad); text-decoration: line-through; }
+.hand-mini { display: flex; gap: 4px; flex-wrap: wrap; }

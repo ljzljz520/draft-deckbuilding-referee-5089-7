@@ -27,18 +27,28 @@
   BROWSER PASS  T09 轨迹 26 个动作节点 — nodes=26
   BROWSER PASS  练习页切换追踪牌 T01 后横幅与轨迹更新
   BROWSER PASS  练习页切换 S2 视图后仍正常渲染（信息脱敏）
-  BROWSER PASS  浏览器内 verifyAll 44 项全过、无 FAIL — failItems=0
-  BROWSER PASS  实际输出存档面板含 48 通过
+  BROWSER PASS  换向实验室默认载入换向+跳席剧本 — 换向+跳席局：反向传牌与跳过一席同时发生时重算收件环第 2 手反向整环；第 5 手同时反向并跳过一席，收件环按新前向重算。逐手在公开流向里可看到余牌在谁手中，盒
+  BROWSER PASS  四枚能力开关药丸渲染（换向/跳席/收回/同时改选） — pills=4
+  BROWSER PASS  换向局逐手公开流向 9 行（只含席位/张数） — rows=9
+  BROWSER PASS  公开流向显示换向后的收件环 S1→S3→S2
+  BROWSER PASS  换向后匿名盒来源面板可核对
+  BROWSER PASS  换向策略 A/B 两个按钮与说明渲染
+  BROWSER PASS  A/B 两策略逐手剩余牌数可区分（reorder 第2手送 S3 且无「保留轮次」；keep 出现「保留轮次」）
+  BROWSER PASS  最后两席同时改选后全桌守恒（守恒公式仍在）
+  BROWSER PASS  换向页切到席2视图仍按信息边界脱敏（密封盒不见牌面）
+  BROWSER PASS  浏览器内 verifyAll 78 项全过、无 FAIL — failItems=0
+  BROWSER PASS  实际输出存档面板含 82 通过
   BROWSER PASS  台账页 W2 基线与锁手/重发双分支表渲染
   BROWSER PASS  台账页练习局全量 26 行台账
   BROWSER PASS  台账页并发协议汇总表渲染
   BROWSER PASS  台账页撤牌A 5 行台账与预期匹配列
+  BROWSER PASS  台账页换向策略 A/B 双表渲染（reorder 送 S3 / keep 送 S2 可区分）
   BROWSER PASS  载入参考输入文件成功提示 — 已载入参考输入：三人环传的小牌盒 · 参考输入（与内置一致）
-  BROWSER PASS  「存下本轮次序」触发 JSON 下载 — round-order-canonical-1796374171103.json
+  BROWSER PASS  「存下本轮次序」触发 JSON 下载 — round-order-canonical-1796668895909.json
   BROWSER PASS  浏览器无未捕获 pageerror
   BROWSER PASS  浏览器控制台无错误
 
 ============================================================
- 浏览器冒烟：34 通过 / 0 失败（URL: file:///workspace/draft-ring-box/index.html）
+ 浏览器冒烟：44 通过 / 0 失败（URL: file:///workspace/draft-ring-box/index.html）
  截图目录：/workspace/draft-ring-box/tests/screenshots（前缀 file）
 ============================================================

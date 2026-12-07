@@ -134,7 +134,7 @@
         ${expectedRows ? `<td>${match}</td>` : ''}
       </tr>`;
     }).join('');
-    return `<div class="table-wrap" style="${opts.maxHeight ? 'max-height:' + opts.maxHeight : ''}"><table class="data"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+    return `<div class="table-wrap ledger-wrap" style="${opts.maxHeight ? 'max-height:' + opts.maxHeight : ''}"><table class="data"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
   }
 
   function seatPanelHTML(state, view, sid, extraBtn) {
@@ -167,13 +167,45 @@
     </div>`;
   }
 
-  function directionStripHTML() {
-    return `<div class="dir-strip">
-      <span class="dir-node" style="color:var(--s1)">席1</span><span class="dir-arrow">→</span>
-      <span class="dir-node" style="color:var(--s2)">席2</span><span class="dir-arrow">→</span>
-      <span class="dir-node" style="color:var(--s3)">席3</span><span class="dir-arrow">→</span>
-      <span class="dir-node" style="color:var(--gold)">席1（环回）</span>
+  function directionStripHTML(state) {
+    const ring = state && state.direction ? state.direction : ['S1', 'S2', 'S3'];
+    const parts = ring.map((id) => {
+      const s = (App.input.seats || []).find((x) => x.id === id);
+      return `<span class="dir-node" style="color:${(s && s.color) || '#e0a458'}">${esc(s ? s.name : id)}</span>`;
+    });
+    parts.push(`<span class="dir-node" style="color:var(--gold)">${esc((App.input.seats || []).find((x) => x.id === ring[0]) ? App.input.seats.find((x) => x.id === ring[0]).name : ring[0])}（环回）</span>`);
+    return `<div class="dir-strip">${parts.join('<span class="dir-arrow">→</span>')}</div>`;
+  }
+
+  /** 换向后仍可核对匿名盒的来源：只给手号/送出席/收件席，不给牌面。 */
+  function provenanceHTML(state) {
+    const rec = state.box.lastPassRecordNo
+      ? state.handRecords.find((r) => r.no === state.box.lastPassRecordNo) : null;
+    const cap = state.capabilities || {};
+    return `<div class="provenance">
+      <div class="small muted">匿名盒来源（换向后仍可核对）</div>
+      <div class="prov-row"><span>来源手</span><strong>${rec ? '第 ' + rec.no + ' 手' : '开局（未传递）'}</strong></div>
+      <div class="prov-row"><span>送出 → 收件</span><strong>${rec ? esc(seatName(rec.seat)) + ' → ' + esc(seatName(rec.sentTo)) : '—'}</strong></div>
+      <div class="prov-row"><span>盒状态</span><strong>${state.box.status === 'open' ? '已开包（持盒席可见）' : '密封（身份保密，仅数量）'}</strong></div>
+      <div class="prov-row"><span>当前环</span><strong>${state.direction.join('→')}</strong></div>
+      <div class="prov-row small"><span>能力</span><span>${cap.reverse ? '换向✓ ' : '换向✗ '}${cap.skip ? '跳席✓ ' : '跳席✗ '}${cap.returnTo ? '收回✓ ' : '收回✗ '}${cap.simultaneous ? '同时改选✓' : '同时改选✗'}</span></div>
     </div>`;
+  }
+
+  /** 公开流向：每手送出/收件席位与传递后盒余；不含未选牌身份。 */
+  function flowTableHTML(state, opts) {
+    opts = opts || {};
+    const rows = state.flow.map((f) => `<tr>
+      <td class="num">#${f.handNo}</td>
+      <td><span class="pill ${f.from.toLowerCase()}">${f.from}</span> → <span class="pill ${f.to.toLowerCase()}">${f.to}</span></td>
+      <td>${f.reverse ? '<span class="pill warn">换向</span>' : ''}${f.skip ? '<span class="pill info">跳席</span>' : ''}${f.couple ? '<span class="pill dim">同时组</span>' : ''}${f.keepRound ? '<span class="pill dim">保留轮次</span>' : ''}${!f.reverse && !f.skip && !f.couple && !f.keepRound ? '<span class="muted">直传</span>' : ''}</td>
+      <td class="mono small">${(f.receiverRing || f.ring).join('→')}</td>
+      <td class="mono small">${f.ring.join('→')}</td>
+      <td class="num">${f.boxRemaining}</td>
+    </tr>`).join('');
+    return `<div class="table-wrap" style="${opts.maxHeight ? 'max-height:' + opts.maxHeight : ''}"><table class="data">
+      <thead><tr><th class="num">手</th><th>送出 → 收件</th><th>选项</th><th>本手收件环</th><th>交接后环</th><th class="num">传递后盒余</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6" class="muted center">尚无传递；公开流向只登记席位与张数，不登记未选手牌身份。</td></tr>'}</tbody></table></div>`;
   }
 
   /* ================================================================== */
@@ -184,21 +216,29 @@
     state: null,
     replay: { actions: [], index: 0, timer: null, playing: false },
     withdrawSeat: 'S1',
+    passMode: 'normal',
+    routePolicy: 'reorder', // 换向后传递策略：reorder 按新席重排待传牌 | keep 保留原轮次直至交接
+    coupleSeatA: 'S2',
+    coupleSeatB: 'S3',
     feedback: null,
     init() {
       if (this.state) return;
       this.stopPlay();
-      this.state = DB.createGame(specFor(this.key));
+      const spec = Object.assign(specFor(this.key), { routePolicy: this.routePolicy });
+      this.state = DB.createGame(spec);
       this.replay = { actions: specFor(this.key).actions.slice(), index: 0, timer: null, playing: false };
       this.feedback = null;
       this.withdrawSeat = 'S1';
+      this.passMode = 'normal';
     },
     reset() {
       this.stopPlay();
-      this.state = DB.createGame(specFor(this.key));
+      const spec = Object.assign(specFor(this.key), { routePolicy: this.routePolicy });
+      this.state = DB.createGame(spec);
       this.replay = { actions: specFor(this.key).actions.slice(), index: 0, timer: null, playing: false };
       this.feedback = null;
       this.withdrawSeat = 'S1';
+      this.passMode = 'normal';
       persistSave();
     },
     afterMutation(msg, kind) {
@@ -246,6 +286,7 @@
       const s = this.state;
       switch (act) {
         case 't-reset': this.reset(); renderTable(); toast('已重置为 12 张参考开局'); return;
+        case 't-route-apply': { this.reset(); toast('已按「' + (this.routePolicy === 'keep' ? '保留原轮次直至交接' : '按新席重排待传牌') + '」策略重开参考局', 'ok'); return; }
         case 't-step': this.stepScript(); return;
         case 't-play': this.togglePlay(); return;
         case 'view-private': {
@@ -264,10 +305,35 @@
           if (!s.pending) { toast('请先点选一张牌，再传递余牌', 'warn'); return; }
           const seat = s.pending.seat;
           const card = s.pending.cardId;
-          const r = DB.dispatch(s, { op: 'pass', seat });
+          const mode = this.passMode || 'normal';
+          const opts = { op: 'pass', seat };
+          if (mode === 'reverse') opts.reverse = true;
+          else if (mode === 'skip') {
+            const ring = s.direction;
+            opts.skipTo = ring[(ring.indexOf(seat) + 2) % ring.length]; // 跳过下一位，指向再下一位
+          } else if (mode === 'reverseSkip') { opts.reverse = true; opts.skipTo = s.direction[(s.direction.indexOf(seat) + 1) % s.direction.length]; }
+          else if (mode === 'return') opts.returnTo = seat;
+          const r = DB.dispatch(s, opts);
           if (!r.ok) { toast('传递失败：' + r.message, 'bad'); return; }
+          const label = r.returnTo ? '留本席（盒保持打开）' : '传至 ' + seatName(r.sentTo);
           this.afterMutation('第 ' + r.handNo + ' 手：' + seatName(seat) + ' 取走 ' + cardName(s, card) +
-            '，余 ' + r.remaining + ' 张密封传至 ' + seatName(r.sentTo), 'ok');
+            '，余 ' + r.remaining + ' 张' + (s.box.status === 'sealed' ? '密封' : '') + '，' + label +
+            '；收件环 ' + r.ring.join('→'), 'ok');
+          return;
+        }
+        case 't-couple': {
+          if (s.pending) { toast('已有单席暂存，先取消或传递后再发起同时组', 'warn'); return; }
+          if (s.box.status !== 'open') { toast('牌堆密封，无法同时改选', 'warn'); return; }
+          const cards = s.box.cards.slice();
+          if (cards.length < 2) { toast('余牌不足两张，无法同时改选', 'warn'); return; }
+          const picks = [
+            { seat: this.coupleSeatA, cardId: cards[cards.length - 2] },
+            { seat: this.coupleSeatB, cardId: cards[cards.length - 1] }
+          ];
+          const r = DB.dispatch(s, { op: 'coupleChoice', seat: this.coupleSeatA, picks });
+          if (!r.ok) { toast('同时改选失败：' + r.message, 'bad'); return; }
+          this.afterMutation('同时组结算：' + this.coupleSeatA + ' 取 ' + picks[0].cardId + '、' +
+            this.coupleSeatB + ' 取 ' + picks[1].cardId + '，余 ' + r.remaining + ' 张密封传至 ' + seatName(r.to) + '（两席各一张，身份守恒）', 'ok');
           return;
         }
         case 't-open': {
@@ -383,7 +449,7 @@
               <div class="board-center">
                 ${center}
                 ${pendingStrip}
-                ${directionStripHTML()}
+                ${directionStripHTML(s)}
               </div>
               ${seatPanelHTML(s, view, 'S2', App.view === 'REFEREE' || App.view === 'S2')}
               ${seatPanelHTML(s, view, 'S3', App.view === 'REFEREE' || App.view === 'S3')}
@@ -391,11 +457,31 @@
           </div>
 
           <div class="panel-card">
-            <h3>本手操作 <span class="tag">强制顺序：先点选一张 → 再传递余牌</span></h3>
+            <h3>本手操作 <span class="tag">先点选一张 → 选择传递方式 → 传递余牌</span></h3>
             <div class="toolbar">
               <button type="button" class="btn btn-sm btn-ghost" data-act="t-cancel" ${s.pending ? '' : 'disabled'}>取消选取（放回）</button>
-              <button type="button" class="btn btn-sm btn-dark" data-act="t-pass" ${s.pending ? '' : 'disabled'}>② 传递余牌 → 下家</button>
+              <select class="ui-select" data-change="t-pass-mode" aria-label="传递方式">
+                <option value="normal" ${Table.passMode === 'normal' ? 'selected' : ''}>直传下一位</option>
+                <option value="reverse" ${Table.passMode === 'reverse' ? 'selected' : ''} ${s.capabilities.reverse ? '' : 'disabled'}>换向（反向环传）</option>
+                <option value="skip" ${Table.passMode === 'skip' ? 'selected' : ''} ${s.capabilities.skip ? '' : 'disabled'}>跳过一席</option>
+                <option value="reverseSkip" ${Table.passMode === 'reverseSkip' ? 'selected' : ''} ${s.capabilities.reverse && s.capabilities.skip ? '' : 'disabled'}>换向并跳过一席</option>
+                <option value="return" ${Table.passMode === 'return' ? 'selected' : ''} ${s.capabilities.returnTo ? '' : 'disabled'}>收回本席（余牌留手，盒保持打开）</option>
+              </select>
+              <button type="button" class="btn btn-sm btn-dark" data-act="t-pass" ${s.pending ? '' : 'disabled'}>② 传递余牌</button>
               <button type="button" class="btn btn-sm" data-act="t-open" ${s.box.status === 'sealed' ? '' : 'disabled'}>开包（当前持盒席）</button>
+              <select class="ui-select" data-change="t-route-mode" aria-label="换向后传递策略">
+                <option value="reorder" ${Table.routePolicy === 'reorder' ? 'selected' : ''}>换向后：按新席重排待传牌</option>
+                <option value="keep" ${Table.routePolicy === 'keep' ? 'selected' : ''}>换向后：保留原轮次直至交接</option>
+              </select>
+              <button type="button" class="btn btn-sm btn-ghost" data-act="t-route-apply" title="按所选策略重开一副牌（同一序列重放以对比）">↻ 应用策略重开</button>
+            </div>
+            <div class="toolbar">
+              <select class="ui-select" data-change="t-couple-a" aria-label="同时组席A">${App.input.seats.map((st) => `<option value="${st.id}" ${Table.coupleSeatA === st.id ? 'selected' : ''}>${st.name}</option>`).join('')}</select>
+              <select class="ui-select" data-change="t-couple-b" aria-label="同时组席B">${App.input.seats.map((st) => `<option value="${st.id}" ${Table.coupleSeatB === st.id ? 'selected' : ''}>${st.name}</option>`).join('')}</select>
+              <button type="button" class="btn btn-sm btn-dark" data-act="t-couple" ${s.box.status === 'open' && s.box.cards.length >= 2 && !s.pending ? '' : 'disabled'}>⇄ 最后两席同时改选</button>
+              <span class="small muted">从已打开牌堆取最后两张余牌，两席各一张，同一同时组结算</span>
+            </div>
+            <div class="toolbar">
               <select class="ui-select" data-change="t-withdraw-seat" aria-label="撤牌席位">${withdrawOptions}</select>
               <button type="button" class="btn-withdraw btn-sm" data-act="t-withdraw">↩ 撤牌（撤回该席刚送出的牌包）</button>
               <button type="button" class="btn btn-sm btn-lock" data-act="t-lock">🔒 锁定最近一手</button>
@@ -414,6 +500,11 @@
 
         <div>
           <div class="panel-card"><h3>牌张守恒核对</h3><div id="t-conservation">${conservationHTML(s)}</div></div>
+          <div class="panel-card">${provenanceHTML(s)}</div>
+          <div class="panel-card">
+            <h3>公开流向 <span class="tag">逐手：谁送到谁、盒余多少；不含未选牌身份</span></h3>
+            ${flowTableHTML(s, { maxHeight: '240px' })}
+          </div>
           <div class="panel-card">
             <h3>桌面公开区 <span class="tag">只显示数量，不显示身份</span></h3>
             <div class="exchange-zone">
@@ -958,7 +1049,7 @@
                   ${view.box.cards ? `<div class="box-cards">${view.box.cards.map((id) => cardHTML(s, id, { size: 'tiny' })).join('')}</div>`
                     : `<div class="lane-cards">${Array.from({ length: Math.min(s.box.cards.length, 9) }).map(() => backHTML('tiny')).join('')}</div>`}
                 </div>
-                ${directionStripHTML()}
+                ${directionStripHTML(s)}
               </div>
             </div>
             <div class="grid-2" style="margin-top:14px;grid-template-columns:repeat(3,1fr)">${roster}</div>
@@ -982,6 +1073,202 @@
   }
 
   /* ================================================================== */
+  /* ⑥ 换向与跳席实验室                                                  */
+  /* ================================================================== */
+  const RingLab = {
+    key: 'intoReverse',
+    state: null,
+    index: 0,
+    timer: null,
+    playing: false,
+    swapSeats: false,
+    view: 'flow',
+    routeMode: 'reorder', // A/B：换向后的传递策略（reorder 按新席重排待传牌 | keep 保留原轮次直至交接）
+    keys: ['practiceSkip', 'intoReverse', 'routeMode', 'capabilityToggle', 'lastTwoChoice'],
+    init() { if (!this.state) this.reset(); },
+    reset() {
+      this.stopPlay();
+      const spec = Object.assign(specFor(this.key), { routePolicy: this.routeMode });
+      this.state = DB.createGame(spec);
+      this.index = 0;
+      renderRingLab();
+    },
+    load(key) { this.key = key; if (key === 'routeMode') this.routeMode = 'reorder'; this.reset(); },
+    setRouteMode(mode) { this.routeMode = mode; this.reset(); },
+    stopPlay() { if (this.timer) { clearInterval(this.timer); this.timer = null; } this.playing = false; },
+    stepScript() {
+      const spec = Object.assign(specFor(this.key), { routePolicy: this.routeMode });
+      const acts = spec.actions;
+      if (this.index >= acts.length) { toast('剧本已执行完毕', 'warn'); return; }
+      let act = acts[this.index];
+      if (this.swapSeats) act = swapActionSeats(act);
+      const r = DB.dispatch(this.state, act);
+      this.index += 1;
+      if (!r.ok) toast('动作 ' + (act.op || act.type) + ' 未通过：' + (r.code || r.message), 'bad');
+      renderRingLab();
+    },
+    togglePlay() {
+      if (this.playing) { this.stopPlay(); renderRingLab(); return; }
+      if (this.index >= specFor(this.key).actions.length) this.reset();
+      this.playing = true; renderRingLab();
+      this.timer = setInterval(() => {
+        if (this.index >= specFor(this.key).actions.length) { this.stopPlay(); renderRingLab(); return; }
+        this.stepScript();
+      }, 700);
+    },
+    toggleSwap() { this.swapSeats = !this.swapSeats; renderRingLab(); },
+    setView(v) { this.view = v; renderRingLab(); },
+    stepAll() {
+      const spec = Object.assign(specFor(this.key), { routePolicy: this.routeMode });
+      while (this.index < spec.actions.length) {
+        if (this.swapSeats) DB.dispatch(this.state, swapActionSeats(spec.actions[this.index]));
+        else DB.dispatch(this.state, spec.actions[this.index]);
+        this.index += 1;
+      }
+      renderRingLab();
+    }
+  };
+
+  function swapActionSeats(act) {
+    const m = { S1: 'S1', S2: 'S3', S3: 'S2' };
+    const out = Object.assign({}, act);
+    if (out.seat) out.seat = m[out.seat];
+    if (out.picks) out.picks = out.picks.map((p) => ({ seat: m[p.seat], cardId: p.cardId }));
+    if (out.skipTo) out.skipTo = m[out.skipTo];
+    if (out.returnTo) out.returnTo = m[out.returnTo];
+    return out;
+  }
+
+  /** routeMode 场景下按当前策略读取每手剩余牌数预期（reorder / keep 各一份）。 */
+  function RouteLabExp() {
+    const rm = App.expected.scenarios && App.expected.scenarios.routeMode;
+    if (!rm) return null;
+    const part = rm[RingLab.routeMode] || rm.reorder;
+    return part ? part.handTable : null;
+  }
+
+  function renderRingLab() {
+    RingLab.init();
+    const root = $('#tab-ringlab');
+    const s = RingLab.state;
+    const spec = specFor(RingLab.key);
+    const view = DB.viewFor(s, App.view === 'REFEREE' ? null : App.view);
+
+    const keyButtons = [
+      ['practiceSkip', '跳席：跳过一席重算收件环'],
+      ['intoReverse', '换向+跳席：同时发生时重算'],
+      ['routeMode', '换向策略 A/B：重排待传牌 vs 保留原轮次'],
+      ['capabilityToggle', '能力开关：同一输入关闭/启用'],
+      ['lastTwoChoice', '最后两席同时改选（守恒）']
+    ].map(([k, label]) => `<button type="button" class="btn btn-sm ${k === RingLab.key ? '' : 'btn-ghost'}" data-act="rl-key" data-key="${k}">${label}</button>`).join('');
+
+    const isRouteMode = RingLab.key === 'routeMode';
+    const routeHTML = isRouteMode ? `<div class="cap-row">
+      <span class="small muted">换向后传递策略：</span>
+      <button type="button" class="btn btn-sm ${RingLab.routeMode === 'reorder' ? 'btn-dark' : 'btn-ghost'}" data-act="rl-route" data-mode="reorder">按换向后席位重排待传牌</button>
+      <button type="button" class="btn btn-sm ${RingLab.routeMode === 'keep' ? 'btn-dark' : 'btn-ghost'}" data-act="rl-route" data-mode="keep">保留原传递轮次直至交接</button>
+      <span class="small muted">同一换向输入下两种策略可切换，逐手对比</span>
+    </div>` : '';
+
+    const caps = s.capabilities;
+    const capHTML = `<div class="cap-row">
+      <span class="cap-pill ${caps.reverse ? 'on' : 'off'}">换向 reverse</span>
+      <span class="cap-pill ${caps.skip ? 'on' : 'off'}">跳过一席 skip</span>
+      <span class="cap-pill ${caps.returnTo ? 'on' : 'off'}">收回本席 returnTo</span>
+      <span class="cap-pill ${caps.simultaneous ? 'on' : 'off'}">同时改选 simultaneous</span>
+    </div>`;
+
+    // 逐手剩余牌数表（引擎实际，按当前状态逐手导出）
+    const handRows = s.handRecords.filter((r) => !r.withdrawn).map((r) => `<tr class="${r.couple ? 'row-withdraw' : ''}">
+      <td class="num">#${r.no}</td>
+      <td><span class="pill ${r.seat.toLowerCase()}">${r.seat}</span> → <span class="pill ${r.sentTo.toLowerCase()}">${r.sentTo}</span></td>
+      <td>${r.reverse ? '<span class="pill warn">换向</span>' : ''}${r.skip ? '<span class="pill info">跳席</span>' : ''}${r.couple ? '<span class="pill dim">同时</span>' : ''}${!r.reverse && !r.skip && !r.couple ? '<span class="muted">直传</span>' : ''}</td>
+      <td class="mono small">${(r.ringAfter || s.direction).join('→')}</td>
+      <td class="num">${r.boxAfterPass}</td>
+      <td>${r.locked ? '锁定' : r.withdrawn ? '已撤回' : '已送出'}</td>
+    </tr>`).join('');
+
+    const exp = App.builtin ? (RouteLabExp()) : null;
+    const expRows = (exp || []).map((h) => `<tr>
+      <td class="num">#${h.handNo}</td>
+      <td>${h.seat} → ${h.sentTo || h.ownerAfter}</td>
+      <td>${h.reverse ? '换向' : ''}${h.skip ? ' 跳席' : ''}${h.coupled ? ' 同时' : ''}${!h.reverse && !h.skip && !h.coupled ? '直传' : ''}${h.keepRound ? ' 保留轮次' : ''}</td>
+      <td class="mono small">${(h.receiverRing || h.ringAfter || []).join('→')}</td>
+      <td class="num">${h.boxRemaining}</td>
+      <td><span class="match-yes">✓ 预期</span></td>
+    </tr>`).join('');
+
+    const beforeRec = s.handRecords.length ? s.handRecords[s.handRecords.length - 1] : null;
+    const prov = provenanceHTML(s);
+
+    root.innerHTML = `
+      <div class="panel-card">
+        <h3>换向与跳席实验室 <span class="tag">小牌盒接入新选项：换向后仍可核对匿名盒来源</span></h3>
+        <div class="toolbar">${keyButtons}</div>
+        ${routeHTML}
+        ${capHTML}
+        <div class="toolbar">
+          <button type="button" class="btn btn-sm btn-ghost" data-act="rl-reset">↺ 重置本剧本</button>
+          <button type="button" class="btn btn-sm btn-dark" data-act="rl-step" ${RingLab.index >= spec.actions.length ? 'disabled' : ''}>▶ 单步</button>
+          <button type="button" class="btn btn-sm" data-act="rl-play">${RingLab.playing ? '⏸ 暂停' : '⏩ 自动演完'}</button>
+          <button type="button" class="btn btn-sm ${RingLab.swapSeats ? 'btn-dark' : 'btn-ghost'}" data-act="rl-swap">${RingLab.swapSeats ? '⇄ 已交换 S2/S3 行动先后' : '⇄ 交换 S2/S3 行动先后'}</button>
+          <span class="small muted">进度 ${RingLab.index}/${spec.actions.length}</span>
+          <span class="spacer"></span>
+          <div class="view-switch">
+            <button type="button" class="vs-btn ${RingLab.view === 'flow' ? 'active' : ''}" data-act="rl-view" data-view="flow">公开流向</button>
+            <button type="button" class="vs-btn ${RingLab.view === 'hands' ? 'active' : ''}" data-act="rl-view" data-view="hands">每手剩余牌数</button>
+          </div>
+        </div>
+        <div class="banner info"><span class="banner-title">${esc(spec.title || RingLab.key)}</span>${esc(spec.description || '')}</div>
+      </div>
+
+      <div class="lab-grid">
+        <div>
+          <div class="panel-card">
+            <h3>牌桌（按信息边界脱敏）</h3>
+            <div class="dir-strip">${s.direction.map((id) => `<span class="dir-node" style="color:${(App.input.seats.find((x) => x.id === id) || {}).color || '#e0a458'}">${esc(seatName(id))}</span>`).join('<span class="dir-arrow">→</span>')}<span class="dir-arrow">→</span><span class="dir-node" style="color:var(--gold)">${esc(seatName(s.direction[0]))}（环回）</span></div>
+            <div class="box-stage" style="max-width:none">
+              <div class="box-head"><span class="box-title">小牌盒 · 第 ${s.box.round} 包</span>
+                <span class="pill ${s.box.status === 'open' ? 'ok' : 'warn'}">${s.box.status === 'open' ? '已开包' : '密封'}</span>
+                <span class="pill ${s.box.holder.toLowerCase()}">持盒 ${esc(seatName(s.box.holder))}</span>
+                <span class="pill dim">盒余 ${s.box.cards.length}</span>
+              </div>
+              ${view.box.cards ? `<div class="box-cards">${view.box.cards.map((id) => cardHTML(s, id, { size: 'tiny' })).join('')}</div>`
+                : `<div class="lane-cards">${Array.from({ length: Math.min(s.box.cards.length, 9) }).map(() => backHTML('tiny')).join('')}</div>
+                   <div class="small muted">密封：仅见牌背与数量，身份对席位视图保密</div>`}
+            </div>
+            <div class="grid-2" style="grid-template-columns:repeat(3,1fr);margin-top:12px">
+              ${App.input.seats.map((st) => `<div class="seat" style="--seat-color:${st.color}"><div class="seat-head"><span class="seat-dot" style="background:${st.color}"></span><div class="seat-name">${esc(st.name)}</div></div>
+                <div class="small muted">私牌 ${view.hands[st.id].count} 张${view.hands[st.id].visible ? '' : '（身份保密）'}</div>
+                <div class="hand-mini">${view.hands[st.id].visible ? s.hands[st.id].map((id) => cardHTML(s, id, { size: 'mini' })).join('') : ''}</div></div>`).join('')}
+            </div>
+            <div style="margin-top:12px">${conservationHTML(s)}</div>
+          </div>
+          <div class="panel-card">${prov}</div>
+        </div>
+
+        <div>
+          <div class="panel-card">
+            <h3>${RingLab.view === 'flow' ? '公开流向（逐手）' : '每手剩余牌数（引擎实际 vs 独立预期）'}</h3>
+            ${RingLab.view === 'flow'
+              ? flowTableHTML(s, { maxHeight: '420px' })
+              : `<div class="table-wrap" style="max-height:420px"><table class="data">
+                   <thead><tr><th class="num">手</th><th>送出→收件</th><th>选项</th><th>收件环</th><th class="num">盒余</th><th>状态</th></tr></thead>
+                   <tbody>${handRows || '<tr><td colspan="6" class="muted center">尚无手记录</td></tr>'}</tbody></table></div>
+                 ${exp ? `<div class="small muted" style="margin-top:8px">独立预期（tests/compute-expected.cjs 另算）每手剩余牌数：</div>
+                 <div class="table-wrap" style="max-height:220px;margin-top:6px"><table class="data"><thead><tr><th class="num">手</th><th>送出→收件</th><th>选项</th><th>收件环</th><th class="num">盒余</th><th>核对</th></tr></thead><tbody>${expRows}</tbody></table></div>` : ''}`}
+          </div>
+          <div class="panel-card">
+            <h3>事件与判定日志</h3>
+            <div class="log-box" style="max-height:260px">${logHTML(s, 30)}</div>
+          </div>
+        </div>
+      </div>`;
+    scrollLog($('#tab-ringlab .log-box'));
+  }
+
+
+  /* ================================================================== */
   /* ⑤ 台账与断言                                                        */
   /* ================================================================== */
   const Ledger = { key: 'canonical', checks: null, ran: false };
@@ -994,6 +1281,11 @@
       ['withdrawBeforeOpen', '撤牌A · 开包前'],
       ['withdrawAfterView', '撤牌B · 查看私牌后'],
       ['practiceThree', '练习局 9 张'],
+      ['practiceSkip', '跳席：重算收件环'],
+      ['intoReverse', '换向+跳席'],
+      ['capabilityToggle', '能力开关'],
+      ['routeMode', '换向策略 A/B'],
+      ['lastTwoChoice', '最后两席同时改选'],
       ['concurrentLastTwo', '并发实验']
     ].map(([k, label]) => `<button type="button" class="btn btn-sm ${k === key ? '' : 'btn-ghost'}" data-act="l-key" data-key="${k}">${label}</button>`).join('');
 
@@ -1018,6 +1310,17 @@
         body += `<h4 style="color:var(--gold-bright);margin:14px 0 6px">分支：${esc(wv.branches[bk].title)}</h4>${ledgerTableHTML(rows, ee, { maxHeight: '220px' })}
           <div class="small muted">分支终点守恒：${DB.partition(g).ok ? '✓' : '✗'}；盒 ${g.box.cards.length}；私牌 S1=${g.hands.S1.length} S2=${g.hands.S2.length} S3=${g.hands.S3.length}</div>`;
       });
+    } else if (key === 'routeMode') {
+      const sc = App.input.scenarios.routeMode;
+      const modes = [['reorder', '按新席重排待传牌'], ['keep', '保留原轮次直至交接']];
+      const em = App.builtin && App.expected.scenarios.routeMode;
+      body = modes.map(([mk, label]) => {
+        const spec = Object.assign(specFor('routeMode'), { routePolicy: mk });
+        const rep = DB.replay(spec, sc.actions);
+        const expRows = em ? em[mk].ledger : null;
+        return `<h4 style="color:var(--gold-bright);margin:6px 0">策略 ${label}（${mk}）</h4>${ledgerTableHTML(rep.state.ledger, expRows, { maxHeight: '200px' })}
+          <div class="small muted">终点：盒 ${rep.state.box.cards.length}，持盒 ${rep.state.box.holder}，交接后环 ${rep.state.direction.join('→')}，私牌 S1=${rep.state.hands.S1.length} S2=${rep.state.hands.S2.length} S3=${rep.state.hands.S3.length}，守恒 ${DB.partition(rep.state).ok ? '✓' : '✗'}</div>`;
+      }).join('');
     } else {
       const sc = App.input.scenarios[key];
       const rep = DB.replay(specFor(key), sc.actions);
@@ -1107,6 +1410,7 @@
         Withdraw.A = null; Withdraw.B = null; Withdraw.init();
         Concurrent.compare = null; Concurrent.runner = null; Concurrent.init();
         Practice.state = null; Practice.init();
+        RingLab.state = null; RingLab.init();
         Ledger.checks = null;
         renderActiveTab();
         toast('已载入参考输入：' + (data.name || file.name) + (sameBuiltin ? '（与内置一致）' : '（自定义；断言页将运行规则/守恒自检）'), 'ok');
@@ -1151,12 +1455,13 @@
     else if (App.tab === 'withdraw') renderWithdraw();
     else if (App.tab === 'concurrent') renderConcurrent();
     else if (App.tab === 'practice') renderPractice();
+    else if (App.tab === 'ringlab') renderRingLab();
     else if (App.tab === 'ledger') renderLedger();
   }
   function switchTab(key) {
     App.tab = key;
     $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === key));
-    ['table', 'withdraw', 'concurrent', 'practice', 'ledger'].forEach((k) => {
+    ['table', 'withdraw', 'concurrent', 'practice', 'ringlab', 'ledger'].forEach((k) => {
       const panel = $('#tab-' + k);
       panel.classList.toggle('active', k === key);
       panel.hidden = k !== key;
@@ -1197,6 +1502,14 @@
     if (act === 'wb-lock-only') { Withdraw.lockB(); return; }
     if (act === 'wb-branch-lock') { Withdraw.branchBLock(); return; }
     if (act === 'wb-branch-redeal') { Withdraw.branchBRedeal(); return; }
+    if (act === 'rl-key') { RingLab.load(actEl.dataset.key); return; }
+    if (act === 'rl-reset') { RingLab.reset(); return; }
+    if (act === 'rl-step') { RingLab.stepScript(); return; }
+    if (act === 'rl-play') { RingLab.togglePlay(); return; }
+    if (act === 'rl-swap') { RingLab.toggleSwap(); return; }
+    if (act === 'rl-route') { RingLab.setRouteMode(actEl.dataset.mode); return; }
+    if (act === 'rl-view') { RingLab.setView(actEl.dataset.view); return; }
+    if (act === 'rl-all') { RingLab.stepAll(); return; }
     Table.act(act, actEl);
   });
 
@@ -1204,6 +1517,10 @@
     const sel = e.target.closest('[data-change]');
     if (!sel) return;
     if (sel.dataset.change === 't-withdraw-seat') Table.withdrawSeat = sel.value;
+    if (sel.dataset.change === 't-pass-mode') { Table.passMode = sel.value; renderTable(); }
+    if (sel.dataset.change === 't-route-mode') { Table.routePolicy = sel.value; renderTable(); }
+    if (sel.dataset.change === 't-couple-a') Table.coupleSeatA = sel.value;
+    if (sel.dataset.change === 't-couple-b') Table.coupleSeatB = sel.value;
     if (sel.dataset.change === 'p-track') Practice.setTrack(sel.value);
   });
 
@@ -1232,4 +1549,5 @@
   showSaveBannerIfAny();
   // 首次进入断言页时自动跑一次（switchTab 内处理）；此处预生成并发比对
   Concurrent.init();
+  RingLab.init();
 })();

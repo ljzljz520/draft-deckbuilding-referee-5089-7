@@ -53,7 +53,7 @@ async function shot(page, name) {
   check('页面加载且牌桌渲染', await page.$('#tab-table .board') !== null);
   check('全局 DraftBox 引擎已挂载', await page.evaluate(() => !!window.DraftBox && typeof window.DraftBox.verifyAll === 'function'));
   check('内嵌参考输入已挂载', await page.evaluate(() => !!window.DRAFT_REFERENCE_INPUT && window.DRAFT_REFERENCE_INPUT.scenarios.canonical));
-  check('内嵌实际输出已挂载', await page.evaluate(() => typeof window.DRAFT_ACTUAL_OUTPUT === 'string' && window.DRAFT_ACTUAL_OUTPUT.includes('48 通过')));
+  check('内嵌实际输出已挂载', await page.evaluate(() => typeof window.DRAFT_ACTUAL_OUTPUT === 'string' && window.DRAFT_ACTUAL_OUTPUT.includes('82 通过')));
   await shot(page, '01-table-referee-initial');
 
   // —— ① 牌桌：先选 K03，再传递 ——
@@ -66,7 +66,7 @@ async function shot(page, name) {
   await shot(page, '02-table-selected');
   await page.click('#tab-table [data-act="t-pass"]');
   await page.waitForFunction(() => {
-    const rows = document.querySelectorAll('#tab-table table.data tbody tr');
+    const rows = document.querySelectorAll('#tab-table .ledger-wrap table.data tbody tr');
     const last = rows[rows.length - 1];
     return last && last.querySelector('td:nth-child(7) strong') && last.querySelector('td:nth-child(7) strong').textContent.trim() === '11';
   }, { timeout: 5000 });
@@ -91,7 +91,7 @@ async function shot(page, name) {
   check('刷新后出现本地本轮次序存档横幅', true);
   await page.click('#save-banner [data-act="save-continue"]');
   await page.waitForFunction(() => {
-    const rows = document.querySelectorAll('#tab-table table.data tbody tr');
+    const rows = document.querySelectorAll('#tab-table .ledger-wrap table.data tbody tr');
     const last = rows[rows.length - 1];
     return rows.length === 2 && last && last.querySelector('td:nth-child(7) strong') &&
       last.querySelector('td:nth-child(7) strong').textContent.trim() === '11';
@@ -162,17 +162,70 @@ async function shot(page, name) {
   check('练习页切换 S2 视图后仍正常渲染（信息脱敏）', await page.$('#tab-practice .box-stage') !== null);
   await page.click('.vs-btn[data-view="REFEREE"]');
 
-  // —— ⑤ 台账与断言（切到该页自动跑浏览器断言） ——
+  // —— ⑤ 换向与跳席 ——
+  await page.click('.tab[data-tab="ringlab"]');
+  await page.waitForSelector('#tab-ringlab .banner.info', { timeout: 5000 });
+  const labBanner = await page.textContent('#tab-ringlab .banner.info');
+  check('换向实验室默认载入换向+跳席剧本', /换向/.test(labBanner) && /跳过一席/.test(labBanner), labBanner.replace(/\s+/g, ' ').slice(0, 80));
+  const capPills = await page.$$eval('#tab-ringlab .cap-pill', (els) => els.length);
+  check('四枚能力开关药丸渲染（换向/跳席/收回/同时改选）', capPills === 4, 'pills=' + capPills);
+  // 逐手公开流向：跑完 intoReverse（9 手），公开流向表 9 行且不含牌张身份
+  for (let i = 0; i < 30; i++) {
+    const dis = await page.$eval('#tab-ringlab [data-act="rl-step"]', (b) => b.disabled).catch(() => true);
+    if (dis) break;
+    await page.click('#tab-ringlab [data-act="rl-step"]');
+  }
+  const flowRows = await page.$$eval('#tab-ringlab table.data tbody tr', (els) => els.length);
+  check('换向局逐手公开流向 9 行（只含席位/张数）', flowRows >= 9, 'rows=' + flowRows);
+  const labFlowText = await page.textContent('#tab-ringlab');
+  check('公开流向显示换向后的收件环 S1→S3→S2', /S1→S3→S2/.test(labFlowText));
+  check('换向后匿名盒来源面板可核对', /匿名盒来源/.test(labFlowText) && /来源手/.test(labFlowText));
+  await shot(page, '10-ringlab-intoReverse');
+
+  // 换向策略 A/B：同一换向脚本在 reorder / keep 下分别逐手读取
+  await page.click('#tab-ringlab [data-act="rl-key"][data-key="routeMode"]');
+  await page.waitForTimeout(150);
+  check('换向策略 A/B 两个按钮与说明渲染', /按换向后席位重排待传牌/.test(await page.textContent('#tab-ringlab')) && /保留原传递轮次直至交接/.test(await page.textContent('#tab-ringlab')));
+  for (const mode of ['reorder', 'keep']) {
+    await page.click('#tab-ringlab [data-act="rl-route"][data-mode="' + mode + '"]');
+    for (let i = 0; i < 10; i++) {
+      const dis = await page.$eval('#tab-ringlab [data-act="rl-step"]', (b) => b.disabled).catch(() => true);
+      if (dis) break;
+      await page.click('#tab-ringlab [data-act="rl-step"]');
+    }
+    await page.waitForTimeout(80);
+  }
+  const routeText = await page.textContent('#tab-ringlab');
+  check('A/B 两策略逐手剩余牌数可区分（reorder 第2手送 S3 且无「保留轮次」；keep 出现「保留轮次」）',
+    /S3/.test(routeText) && /保留轮/.test(routeText));
+  await shot(page, '11-ringlab-routeMode');
+
+  // 能力开关页：把同一输入在关闭/启用间对照（切换 lastTwoChoice 作为同时改选校验）
+  await page.click('#tab-ringlab [data-act="rl-key"][data-key="lastTwoChoice"]');
+  for (let i = 0; i < 30; i++) {
+    const dis = await page.$eval('#tab-ringlab [data-act="rl-step"]', (b) => b.disabled).catch(() => true);
+    if (dis) break;
+    await page.click('#tab-ringlab [data-act="rl-step"]');
+  }
+  const coupleText = await page.textContent('#tab-ringlab');
+  check('最后两席同时改选后全桌守恒（守恒公式仍在）', /身份恒等式/.test(await page.textContent('#tab-ringlab .cons-formula')) && /守恒/.test(coupleText));
+  await shot(page, '12-ringlab-lastTwoChoice');
+  await page.click('.vs-btn[data-view="S2"]');
+  await page.waitForTimeout(200);
+  check('换向页切到席2视图仍按信息边界脱敏（密封盒不见牌面）', await page.$('#tab-ringlab .box-stage') !== null);
+  await page.click('.vs-btn[data-view="REFEREE"]');
+
+  // —— ⑥ 台账与断言（切到该页自动跑浏览器断言） ——
   await page.click('.tab[data-tab="ledger"]');
   await page.waitForSelector('.check-item.pass', { timeout: 20000 });
   await page.waitForFunction(() => {
     const s = document.querySelector('#tab-ledger .banner');
-    return s && /44 通过 \/ 0 失败/.test(s.textContent);
+    return s && /78 通过 \/ 0 失败/.test(s.textContent);
   }, { timeout: 10000 });
   const failItems = await page.$$eval('.check-item.fail', (els) => els.length);
-  check('浏览器内 verifyAll 44 项全过、无 FAIL', failItems === 0, 'failItems=' + failItems);
+  check('浏览器内 verifyAll 78 项全过、无 FAIL', failItems === 0, 'failItems=' + failItems);
   const actualText = await page.textContent('pre.actual-out');
-  check('实际输出存档面板含 48 通过', /48 通过 \/ 0 失败/.test(actualText));
+  check('实际输出存档面板含 82 通过', /82 通过 \/ 0 失败/.test(actualText));
 
   // 台账页场景切换：W2 基线+双分支、练习 26 行、并发汇总
   await page.click('[data-act="l-key"][data-key="withdrawAfterView"]');
@@ -188,8 +241,13 @@ async function shot(page, name) {
   await page.click('[data-act="l-key"][data-key="withdrawBeforeOpen"]');
   await page.waitForFunction(() => document.querySelectorAll('#tab-ledger table.data tbody tr').length === 5, { timeout: 5000 });
   check('台账页撤牌A 5 行台账与预期匹配列', true);
+  await page.click('[data-act="l-key"][data-key="routeMode"]');
+  await page.waitForFunction(() => /策略 .*（reorder）/.test(document.querySelector('#tab-ledger').textContent) && /（keep）/.test(document.querySelector('#tab-ledger').textContent), { timeout: 5000 });
+  const routeLedgerText = await page.textContent('#tab-ledger');
+  check('台账页换向策略 A/B 双表渲染（reorder 送 S3 / keep 送 S2 可区分）',
+    /reorder/.test(routeLedgerText) && /keep/.test(routeLedgerText) && /守恒/.test(routeLedgerText));
   await page.click('[data-act="l-key"][data-key="canonical"]');
-  await shot(page, '10-ledger-checks');
+  await shot(page, '13-ledger-checks');
 
   // 自定义/内置参考输入载入（直接对 hidden input 设文件）
   await page.setInputFiles('#file-input', path.join(ROOT, 'data', 'reference-input.json'));

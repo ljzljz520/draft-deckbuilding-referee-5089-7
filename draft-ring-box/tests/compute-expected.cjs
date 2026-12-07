@@ -21,19 +21,35 @@ const input = JSON.parse(fs.readFileSync(INPUT_PATH, 'utf8'));
 const NEXT = { S1: 'S2', S2: 'S3', S3: 'S1' };
 const SEATS = ['S1', 'S2', 'S3'];
 const REJECT_CODE = 'WITHDRAW_CONTENT_VIEWED';
+const CAP_OFF = 'CAPABILITY_DISABLED';
+
+function nextInRing(ring, seat) {
+  const i = ring.indexOf(seat);
+  return ring[(i + 1) % ring.length];
+}
+function reverseRing(ring) { return [ring[0]].concat(ring.slice(1).reverse()); }
+function recomputeRing(ring, seat, target) {
+  const rest = ring.filter((s) => s !== seat && s !== target);
+  return [seat, target].concat(rest);
+}
 
 /* ---------------- 最小计数状态机（独立实现） ---------------- */
 
 function newCountState(sc) {
+  const cap = sc.capabilities === undefined ? { reverse: true, skip: true, returnTo: true, simultaneous: true } : sc.capabilities;
   return {
     box: (sc.initialBox || []).slice(),
     holder: sc.holder || 'S1',
     status: 'open',
     round: 1,
+    ring: (sc.direction || SEATS).slice(),
+    cap: { reverse: !!cap.reverse, skip: !!cap.skip, returnTo: !!cap.returnTo, simultaneous: !!cap.simultaneous },
+    routePolicy: sc.routePolicy === 'keep' ? 'keep' : 'reorder',
     priv: { S1: [], S2: [], S3: [] },
     viewed: { S1: false, S2: false, S3: false },
     records: [],
-    pending: null
+    pending: null,
+    group: null
   };
 }
 
@@ -41,7 +57,7 @@ function countsSnap(s) {
   return {
     private: { S1: s.priv.S1.length, S2: s.priv.S2.length, S3: s.priv.S3.length },
     public: 0,
-    pendingCount: s.pending ? 1 : 0
+    pendingCount: (s.pending ? 1 : 0) + (s.group ? s.group.picks.length : 0)
   };
 }
 
@@ -59,29 +75,109 @@ function applyCount(s, act, seq) {
   let code = null;
 
   if (op === 'select') {
-    const i = s.box.indexOf(card);
-    if (i >= 0) s.box.splice(i, 1);
-    s.pending = { seat, card, boxIndex: i };
+    if (s.holder !== seat) { ok = false; code = 'NOT_HOLDER'; }
+    else if (s.pending) { ok = false; code = 'PENDING_EXISTS'; }
+    else {
+      const i = s.box.indexOf(card);
+      if (i >= 0) s.box.splice(i, 1);
+      s.pending = { seat, card, boxIndex: i };
+    }
   } else if (op === 'cancelSelect') {
     if (s.pending) { s.box.push(s.pending.card); s.pending = null; }
   } else if (op === 'pass') {
+    if (!s.pending) { ok = false; code = 'NO_PENDING'; }
+    else if (s.pending.seat !== seat) { ok = false; code = 'NOT_OWN_PENDING'; }
     const p = s.pending;
-    const no = s.records.length + 1;
-    handNo = no;
-    rowCard = p.card;
-    s.priv[p.seat].push(p.card);
-    s.records.push({
-      no, seat: p.seat, card: p.card, sentTo: NEXT[p.seat],
-      openedByNext: false, privateSeen: !!s.viewed[p.seat],
-      withdrawn: false, locked: false, round: s.round
-    });
-    s.pending = null;
-    s.holder = NEXT[p.seat];
-    s.status = 'sealed';
+    const ringBefore = s.ring.slice();
+    let newRing = s.ring.slice();
+    let passRing = s.ring.slice();
+    let receiver;
+    const keepRound = !!(act.reverse && s.routePolicy === 'keep');
+    if (!ok) { /* no-op */ }
+    else if (act.returnTo != null) {
+      if (!s.cap.returnTo) { ok = false; code = CAP_OFF; }
+      receiver = act.returnTo;
+    } else {
+      if (act.skipTo != null && !s.cap.skip) { ok = false; code = CAP_OFF; }
+      if (act.reverse && !s.cap.reverse) { ok = false; code = CAP_OFF; }
+    }
+    if (ok) {
+      // 换向后传递策略：keep 时本手仍按原环送出，换向环留待交接后生效。
+      if (act.returnTo != null) {
+        // 收回本席：不改环
+      } else if (act.reverse && act.skipTo) {
+        passRing = keepRound
+          ? recomputeRing(s.ring, p.seat, act.skipTo)
+          : recomputeRing(reverseRing(s.ring), p.seat, act.skipTo);
+        newRing = keepRound ? reverseRing(s.ring) : passRing;
+      } else if (act.reverse) {
+        passRing = keepRound ? s.ring.slice() : reverseRing(s.ring);
+        newRing = reverseRing(s.ring);
+      } else if (act.skipTo) {
+        passRing = recomputeRing(s.ring, p.seat, act.skipTo);
+        newRing = passRing;
+      }
+      receiver = act.returnTo != null ? act.returnTo : nextInRing(passRing, p.seat);
+      const no = s.records.length + 1;
+      handNo = no;
+      rowCard = p.card;
+      s.priv[p.seat].push(p.card);
+      s.records.push({
+        no, seat: p.seat, card: p.card, sentTo: receiver, ringBefore, ringAfter: newRing.slice(),
+        receiverRing: passRing.slice(), keepRound,
+        reverse: !!(act.reverse), skip: !!(act.skipTo),
+        openedByNext: false, privateSeen: !!s.viewed[p.seat],
+        withdrawn: false, locked: false, round: s.round
+      });
+      s.pending = null;
+      s.ring = newRing.slice();
+      s.holder = receiver;
+      s.status = act.returnTo != null ? 'open' : 'sealed';
+    }
+  } else if (op === 'coupleChoice') {
+    if (s.pending) { ok = false; code = 'PENDING_EXISTS'; }
+    else if (!s.cap.simultaneous) { ok = false; code = CAP_OFF; }
+    else {
+      const picksIn = act.picks || [];
+      if (picksIn.length !== 2) { ok = false; code = 'COUPLE_INVALID'; }
+      else {
+        const seats2 = picksIn.map((x) => x.seat);
+        const cards2 = picksIn.map((x) => x.card);
+        if (seats2[0] === seats2[1]) { ok = false; code = 'COUPLE_INVALID'; }
+        else if (cards2[0] === cards2[1]) { ok = false; code = 'COUPLE_DUPLICATE_CARD'; }
+        else if (cards2.some((c) => s.box.indexOf(c) < 0)) { ok = false; code = 'CARD_NOT_IN_BOX'; }
+        else {
+          cards2.forEach((c) => s.box.splice(s.box.indexOf(c), 1));
+          const nextHolder = nextInRing(s.ring, s.holder);
+          const remaining = s.box.length;
+          picksIn.forEach((x) => {
+            const no = s.records.length + 1;
+            handNo = no;
+            rowCard = x.card;
+            s.priv[x.seat].push(x.card);
+            s.records.push({
+              no, seat: x.seat, card: x.card, sentTo: nextHolder,
+              ringBefore: s.ring.slice(), ringAfter: s.ring.slice(),
+              reverse: false, skip: false, couple: true,
+              openedByNext: false, privateSeen: !!s.viewed[x.seat],
+              withdrawn: false, locked: false, round: s.round
+            });
+          });
+          s.holder = nextHolder;
+          s.status = 'sealed';
+          handNo = s.records.length;
+          rowCard = picksIn[picksIn.length - 1].card;
+        }
+      }
+    }
   } else if (op === 'openPack') {
-    s.status = 'open';
-    const rec = s.records.filter((r) => r.sentTo === seat && !r.withdrawn).pop();
-    if (rec) rec.openedByNext = true;
+    if (s.holder !== seat) { ok = false; code = 'NOT_HOLDER'; }
+    else if (s.status === 'open') { ok = false; code = 'PACK_ALREADY_OPEN'; }
+    else {
+      s.status = 'open';
+      const rec = s.records.filter((r) => r.sentTo === seat && !r.withdrawn).pop();
+      if (rec) rec.openedByNext = true;
+    }
   } else if (op === 'viewPrivate') {
     s.viewed[seat] = true;
     s.records.forEach((r) => { if (r.seat === seat && !r.withdrawn) r.privateSeen = true; });
@@ -98,6 +194,7 @@ function applyCount(s, act, seq) {
       const hi = arr.indexOf(rec.card);
       if (hi >= 0) arr.splice(hi, 1);
       s.box.push(rec.card); // 计数推导不关心复原位置
+      if (rec.ringBefore) s.ring = rec.ringBefore.slice();
       rec.withdrawn = true;
       s.holder = seat;
       s.status = 'open';
@@ -142,17 +239,32 @@ function finalSnapshot(s) {
   };
 }
 
-/** 每手剩余牌数表：只取 pass 行，标注所属持盒玩家与公开时点。 */
+/** 每手剩余牌数表：逐手选取的动作（pass 或同时改选结算），标注所属玩家、收件席与公开时点。
+ *  单独重放、逐动作即时取快照，因此即使脚本后段有非法动作，前段每手仍可独立核对。 */
 function buildHandTable(sc, actions) {
   const s = newCountState(sc);
   const passEvents = [];
   actions.forEach((act, i) => {
     const seq = i + 1;
+    const op = act.op || act.type;
+    const wasGroup = !!s.group;
     const row = applyCount(s, act, seq);
-    if ((act.op || act.type) === 'pass') {
+    const isSettled = wasGroup && !s.group;
+    if (op === 'pass' && row.ok) {
       passEvents.push({
         handNo: row.handNo, passSeq: row.seq, seat: act.seat,
-        cardId: row.cardId, boxRemaining: row.boxAfter, ownerAfter: row.holderAfter
+        cardId: row.cardId, boxRemaining: row.boxAfter, ownerAfter: row.holderAfter,
+        reverse: !!act.reverse, skip: !!act.skipTo, coupled: false,
+        keepRound: !!(act.reverse && s.routePolicy === 'keep')
+      });
+    } else if (op === 'coupleChoice' && (isSettled || row.ok)) {
+      const recs = s.records.filter((r) => r.couple && r.round === s.round);
+      recs.forEach((rec) => {
+        passEvents.push({
+          handNo: rec.no, passSeq: row.seq, seat: rec.seat,
+          cardId: rec.card, boxRemaining: row.boxAfter, ownerAfter: row.holderAfter,
+          reverse: false, skip: false, coupled: true
+        });
       });
     }
   });
@@ -175,6 +287,13 @@ function buildHandTable(sc, actions) {
       boxRemaining: pe.boxRemaining,
       ownerAfter: pe.ownerAfter,
       ownerLabel: pe.ownerAfter + '（下家持盒）',
+      sentTo: rec ? rec.sentTo : null,
+      reverse: pe.reverse,
+      skip: pe.skip,
+      coupled: pe.coupled,
+      ringAfter: rec && rec.ringAfter ? rec.ringAfter.slice() : null,
+      receiverRing: rec && rec.receiverRing ? rec.receiverRing.slice() : null,
+      keepRound: !!pe.keepRound,
       sealedStatus: 'sealed',
       withdrawn,
       publicAt: withdrawn ? null : publicAt,
@@ -325,14 +444,14 @@ const expected = {
   concurrent: { lab: computeLab(sc.concurrentLastTwo) }
 };
 
-const linearKeys = ['canonical', 'withdrawBeforeOpen', 'practiceThree'];
+const linearKeys = ['canonical', 'withdrawBeforeOpen', 'practiceThree',
+  'practiceSkip', 'practiceReverse', 'intoReverse', 'practiceCouple', 'lastTwoChoice'];
 for (const key of linearKeys) {
   const scenario = sc[key];
   const { rows } = walk(scenario, scenario.actions, 0);
   expected.scenarios[key] = {
     ledger: rows,
-    handTable: key === 'practiceThree' || key === 'canonical' || key === 'withdrawBeforeOpen'
-      ? buildHandTable(scenario, scenario.actions) : [],
+    handTable: buildHandTable(scenario, scenario.actions),
     final: finalSnapshot(walk(scenario, scenario.actions, 0).state)
   };
 }
@@ -354,6 +473,30 @@ expected.scenarios.withdrawAfterView = wve;
 
 // 练习局追踪预期
 expected.scenarios.practiceThree.trace = traceCard(sc.practiceThree, sc.practiceThree.track.cardId);
+
+// 能力开关：同一脚本在关闭/启用两套能力下分别计数
+const capSc = sc.capabilityToggle;
+const capOn = { ledger: walk(capSc, capSc.actions, 0).rows, final: finalSnapshot(walk(capSc, capSc.actions, 0).state) };
+const capScOff = Object.assign({}, capSc, { capabilities: capSc.capabilitiesOff });
+const capOff = { ledger: walk(capScOff, capSc.actions, 0).rows, final: finalSnapshot(walk(capScOff, capSc.actions, 0).state) };
+expected.scenarios.capabilityToggle = { on: capOn, off: capOff, handTable: buildHandTable(capSc, capSc.actions) };
+
+// 换向后传递策略 A/B：同一换向脚本在 reorder / keep 两种策略下分别计数
+const rmSc = sc.routeMode;
+const rmReorder = Object.assign({}, rmSc, { routePolicy: 'reorder' });
+const rmKeep = Object.assign({}, rmSc, { routePolicy: 'keep' });
+expected.scenarios.routeMode = {
+  reorder: {
+    ledger: walk(rmReorder, rmReorder.actions, 0).rows,
+    handTable: buildHandTable(rmReorder, rmReorder.actions),
+    final: finalSnapshot(walk(rmReorder, rmReorder.actions, 0).state)
+  },
+  keep: {
+    ledger: walk(rmKeep, rmKeep.actions, 0).rows,
+    handTable: buildHandTable(rmKeep, rmKeep.actions),
+    final: finalSnapshot(walk(rmKeep, rmKeep.actions, 0).state)
+  }
+};
 
 fs.writeFileSync(OUTPUT_PATH, JSON.stringify(expected, null, 2) + '\n', 'utf8');
 
@@ -379,6 +522,20 @@ function printHandTable(key) {
 
 console.log('已写出 ' + path.relative(ROOT, OUTPUT_PATH));
 linearKeys.forEach(printHandTable);
+
+function printPolicyTable(label, part) {
+  console.log('\n== routeMode · ' + label + ' · 每手剩余牌数预期 ==');
+  console.log('手序  步序  席位   选取牌   传递后盒余  收件席  收件环          交接后环');
+  part.handTable.forEach((r) => {
+    console.log('#' + String(r.handNo).padEnd(2) + '  ' + String(r.passSeq).padStart(2) + '   ' + r.seat +
+      '   ' + String(r.cardId).padEnd(5) + '   ' + String(r.boxRemaining).padStart(2) +
+      '       ' + (r.sentTo || '-') + '    ' + (r.receiverRing || []).join('→').padEnd(12) +
+      '  ' + (r.ringAfter || []).join('→') + (r.keepRound ? ' [保留原轮次]' : ''));
+  });
+  console.log('终点：盒内 ' + part.final.box + '；私牌 S1=' + part.final.private.S1 + ' S2=' + part.final.private.S2 + ' S3=' + part.final.private.S3);
+}
+printPolicyTable('reorder 按新席重排待传牌', expected.scenarios.routeMode.reorder);
+printPolicyTable('keep 保留原传递轮次直至交接', expected.scenarios.routeMode.keep);
 console.log('\n== withdrawAfterView 基线 ==');
 wve.base.ledger.forEach((r) => console.log(
   'seq' + r.seq + ' ' + r.op.padEnd(12) + ' ' + r.seat + ' box ' + r.boxBefore + '→' + r.boxAfter +

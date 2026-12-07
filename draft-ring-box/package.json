@@ -7,7 +7,7 @@
     "expected": "node tests/compute-expected.cjs",
     "build": "node tests/build.cjs",
     "test": "node tests/assertions.cjs",
-    "refresh": "node tests/compute-expected.cjs > tests/expected-computation.txt 2>&1 && node tests/assertions.cjs > tests/actual-output.txt 2>&1 && node tests/build.cjs",
+    "refresh": "node tests/compute-expected.cjs > tests/expected-computation.txt 2>&1 && node tests/build.cjs && node tests/assertions.cjs > tests/actual-output.txt 2>&1 && node tests/build.cjs",
     "check": "node --check assets/engine.js && node --check assets/app.js && node --check assets/reference-data.js && node --check assets/reference-expected-data.js && node --check assets/actual-output-data.js && node --check serve.js && node --check tests/compute-expected.cjs && node --check tests/assertions.cjs && node --check tests/build.cjs && node --check tests/browser-smoke.cjs",
     "smoke": "node tests/browser-smoke.cjs",
     "start": "node serve.js"
